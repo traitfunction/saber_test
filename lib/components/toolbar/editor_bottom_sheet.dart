@@ -399,10 +399,10 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                 Text('橡皮大小 ${stows.eraserSize.value.round()}'),
                 Expanded(
                   child: Slider(
-                    value: stows.eraserSize.value.clamp(5.0, 45.0),
-                    min: 5,
-                    max: 45,
-                    divisions: 16,
+                    value: stows.eraserSize.value.clamp(4.0, 60.0),
+                    min: 4,
+                    max: 60,
+                    divisions: 28,
                     onChanged: (value) => setState(() {
                       stows.eraserSize.value = value;
                     }),

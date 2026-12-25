@@ -52,6 +52,9 @@ jobs:
             lib/data/prefs.dart \
             lib/data/editor/editor_core_info.dart \
             lib/components/canvas/canvas_gesture_detector.dart \
+            lib/components/canvas/interactive_canvas.dart \
+            lib/components/toolbar/eraser_modal.dart \
+            lib/components/toolbar/toolbar.dart \
             lib/components/toolbar/editor_bottom_sheet.dart \
             lib/components/toolbar/editor_page_manager.dart \
             lib/pages/editor/editor.dart

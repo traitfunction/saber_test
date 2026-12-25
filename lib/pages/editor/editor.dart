@@ -1890,10 +1890,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             _pendingTempEraserExit = false;
             _toolBeforeTempEraser = null;
             stylusButtonWasPressed = false;
-            if (tool is Eraser && currentTool is Eraser) {
-              // setTool(Eraser) is a special case to toggle the eraser on/off
-              tool = _lastNonEraserTool;
-            }
+            // Allow EraserModal to update size/mode live without toggling off.
 
             currentTool = tool;
 

@@ -49,6 +49,7 @@ class InteractiveCanvasViewer extends StatefulWidget {
     this.transformationController,
     this.alignment,
     this.trackpadScrollCausesScale = false,
+    this.unconstrainedWidth = false,
     required Widget this.child,
   }) : assert(minScale > 0),
        assert(interactionEndFrictionCoefficient > 0),
@@ -96,6 +97,7 @@ class InteractiveCanvasViewer extends StatefulWidget {
     this.transformationController,
     this.alignment,
     this.trackpadScrollCausesScale = false,
+    this.unconstrainedWidth = false,
     required InteractiveCanvasViewerWidgetBuilder this.builder,
   }) : assert(minScale > 0),
        assert(interactionEndFrictionCoefficient > 0),
@@ -226,6 +228,10 @@ class InteractiveCanvasViewer extends StatefulWidget {
 
   /// {@macro flutter.gestures.scale.trackpadScrollCausesScale}
   final bool trackpadScrollCausesScale;
+
+  /// When true, allows the child to extend past the viewport width
+  /// (required for horizontal continuous scrolling across multiple pages).
+  final bool unconstrainedWidth;
 
   /// Determines the amount of scale to be performed per pointer scroll.
   ///
@@ -1086,6 +1092,7 @@ class _InteractiveCanvasViewerState extends State<InteractiveCanvasViewer>
         constrained: widget.constrained,
         matrix: _transformer.value,
         alignment: widget.alignment,
+        unconstrainedWidth: widget.unconstrainedWidth,
         child: widget.child!,
       );
     } else {
@@ -1102,6 +1109,7 @@ class _InteractiveCanvasViewerState extends State<InteractiveCanvasViewer>
             constrained: widget.constrained,
             alignment: widget.alignment,
             matrix: matrix,
+            unconstrainedWidth: widget.unconstrainedWidth,
             child: widget.builder!(
               context,
               _transformViewport(matrix, Offset.zero & constraints.biggest),
@@ -1137,6 +1145,7 @@ class _InteractiveCanvasViewerBuilt extends StatelessWidget {
     required this.constrained,
     required this.matrix,
     required this.alignment,
+    this.unconstrainedWidth = false,
   });
 
   final Widget child;
@@ -1145,6 +1154,7 @@ class _InteractiveCanvasViewerBuilt extends StatelessWidget {
   final bool constrained;
   final Matrix4 matrix;
   final Alignment? alignment;
+  final bool unconstrainedWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -1159,8 +1169,8 @@ class _InteractiveCanvasViewerBuilt extends StatelessWidget {
         alignment: .topLeft,
         minWidth: 0,
         minHeight: 0,
-        // maxWidth: double.infinity,
-        maxHeight: double.infinity,
+        maxWidth: unconstrainedWidth ? double.infinity : null,
+        maxHeight: unconstrainedWidth ? null : double.infinity,
         child: child,
       );
     }

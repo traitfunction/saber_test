@@ -12,6 +12,7 @@ import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/dynamic_material_app.dart';
 import 'package:saber/components/theming/uni_icon.dart';
 import 'package:saber/components/toolbar/color_bar.dart';
+import 'package:saber/components/toolbar/eraser_modal.dart';
 import 'package:saber/components/toolbar/export_bar.dart';
 import 'package:saber/components/toolbar/pen_modal.dart';
 import 'package:saber/components/toolbar/selection_bar.dart';
@@ -152,8 +153,14 @@ class _ToolbarState extends State<Toolbar> {
   }
 
   void toggleEraser() {
-    toolOptionsType.value = .hide;
-    widget.setTool(Eraser()); // this toggles eraser
+    if (widget.currentTool is Eraser) {
+      toolOptionsType.value = toolOptionsType.value == .eraser
+          ? .hide
+          : .eraser;
+    } else {
+      widget.setTool(Eraser());
+      toolOptionsType.value = .eraser;
+    }
   }
 
   void toggleColorOptions() {
@@ -238,6 +245,9 @@ class _ToolbarState extends State<Toolbar> {
               .pencil => PenModal(
                 getTool: () => Pencil.currentPencil,
                 setTool: widget.setTool,
+              ),
+              .eraser => EraserModal(
+                onEraserChanged: widget.setTool,
               ),
               .select => SelectionBar(
                 duplicateSelection: widget.duplicateSelection,
@@ -572,4 +582,4 @@ class _ToolbarState extends State<Toolbar> {
   }
 }
 
-enum ToolOptions { hide, pen, highlighter, pencil, select }
+enum ToolOptions { hide, pen, highlighter, pencil, eraser, select }

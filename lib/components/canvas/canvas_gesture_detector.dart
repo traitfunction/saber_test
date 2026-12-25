@@ -399,10 +399,9 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
         } else if (translation.y < minY) {
           adjustmentY = minY - translation.y;
         }
-
-        if (translation.x > 0) {
-          adjustmentX = -translation.x;
-        }
+      }
+      if (translation.x > 0) {
+        adjustmentX = -translation.x;
       }
     }
 
@@ -605,12 +604,14 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
                   maxScale: zoomLockedValue ?? CanvasGestureDetector.kMaxScale,
                   panEnabled: !singleFingerPanLock,
                   panAxis: axisAlignedPanLock ? .aligned : .free,
+                  unconstrainedWidth: widget.scrollAxis == Axis.horizontal,
 
                   // Smoother scrolling fling gesture than the default
                   interactionEndFrictionCoefficient: 0.1,
 
-                  // we need a non-zero boundary margin so we can zoom out
-                  // past the size of the page (for minScale < 1)
+                  // Allow generous horizontal margin in horizontal mode (and
+                  // vertical margin in vertical mode) so pages can freely pan
+                  // and park anywhere between two pages.
                   boundaryMargin: widget.scrollAxis == Axis.vertical
                       ? .symmetric(
                           vertical: 0,

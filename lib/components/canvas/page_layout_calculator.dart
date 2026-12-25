@@ -149,16 +149,10 @@ abstract final class PageLayoutCalculator {
     if (axis == Axis.vertical) {
       return Offset(0, -(leading + extraOffset) + edgeMargin);
     } else {
-      // Center horizontally if narrower than viewport, else align with margin
-      final fitted = fittedPageSize(
-        pageSize: pageSizes[clampedIdx],
-        viewportSize: viewportSize,
-        axis: axis,
-      );
-      final centeringBonus = viewportSize.width > fitted.width
-          ? (viewportSize.width - fitted.width) / 2
-          : edgeMargin;
-      return Offset(-leading + centeringBonus, 0);
+      // Align left edge with a small margin (never positive past 0 so
+      // onTransformChanged does not fight scrollToPage(0)).
+      final offset = clampedIdx == 0 ? 0.0 : -(leading - edgeMargin);
+      return Offset(offset, 0);
     }
   }
 
