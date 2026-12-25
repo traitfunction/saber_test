@@ -40,11 +40,14 @@ jobs:
         run: |
           flutter analyze --no-fatal-infos \
             lib/main.dart \
+            lib/data/routes.dart \
             lib/data/editor/note_outline.dart \
+            lib/data/editor/html_import_helper.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
             lib/components/canvas/_stroke.dart \
             lib/components/canvas/page_layout_calculator.dart \
+            lib/components/editor/html_import_dialog.dart \
             lib/components/editor/outline_sheet.dart \
             lib/data/prefs.dart \
             lib/data/editor/editor_core_info.dart \
@@ -57,6 +60,7 @@ jobs:
         run: |
           flutter test \
             test/note_outline_test.dart \
+            test/html_import_helper_test.dart \
             test/page_layout_calculator_test.dart \
             test/partial_eraser_test.dart \
             test/editor_current_page_test.dart \

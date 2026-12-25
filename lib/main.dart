@@ -251,6 +251,7 @@ class const App({super.key}) extends StatefulWidget {
         builder: (context, state) => Editor(
           path: state.uri.queryParameters['path'],
           pdfPath: state.uri.queryParameters['pdfPath'],
+          htmlPath: state.uri.queryParameters['htmlPath'],
         ),
       ),
       GoRoute(
@@ -286,6 +287,16 @@ class const App({super.key}) extends StatefulWidget {
               header[2] == 0x44 && // D
               header[3] == 0x46) { // F
             extension = '.pdf';
+          } else {
+            final snippetBytes = await f.openRead(0, 128).fold<List<int>>(
+              <int>[],
+              (acc, chunk) => acc..addAll(chunk),
+            );
+            final snippet = String.fromCharCodes(snippetBytes).trimLeft().toLowerCase();
+            if (snippet.startsWith('<!doctype html') ||
+                snippet.startsWith('<html')) {
+              extension = '.html';
+            }
           }
         }
       } catch (e) {
@@ -314,6 +325,13 @@ class const App({super.key}) extends StatefulWidget {
         '/${fileNameWithoutExtension.isEmpty ? 'Imported_PDF' : fileNameWithoutExtension}',
       );
       _router.push(RoutePaths.editImportPdf(sbnFilePath, filePath));
+    } else if ((extension == '.html' || extension == '.htm') &&
+        Editor.canRasterPdf) {
+      final fileNameWithoutExtension = p.basenameWithoutExtension(filePath);
+      final sbnFilePath = await FileManager.suffixFilePathToMakeItUnique(
+        '/${fileNameWithoutExtension.isEmpty ? 'Imported_HTML' : fileNameWithoutExtension}',
+      );
+      _router.push(RoutePaths.editImportHtml(sbnFilePath, filePath));
     } else {
       log.warning('openFile: Unsupported file type: $extension');
     }

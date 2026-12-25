@@ -28,6 +28,7 @@ class EditorBottomSheet extends StatefulWidget {
     required this.redrawAndSave,
     required this.pickPhotos,
     required this.importPdf,
+    required this.importHtml,
     required this.canRasterPdf,
     required this.getIsWatchingServer,
     required this.setIsWatchingServer,
@@ -48,6 +49,7 @@ class EditorBottomSheet extends StatefulWidget {
   final VoidCallback redrawAndSave;
   final Future<int> Function() pickPhotos;
   final Future<bool> Function() importPdf;
+  final Future<bool> Function() importHtml;
   final bool canRasterPdf;
   final bool Function() getIsWatchingServer;
   final void Function(bool) setIsWatchingServer;
@@ -307,7 +309,7 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                   },
                   child: Text(t.editor.toolbar.photo),
                 ),
-                if (widget.canRasterPdf)
+                if (widget.canRasterPdf) ...[
                   ElevatedButton(
                     onPressed: () async {
                       final pdfImported = await widget.importPdf();
@@ -318,6 +320,17 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                     },
                     child: const Text('PDF'),
                   ),
+                  ElevatedButton(
+                    onPressed: () async {
+                      final htmlImported = await widget.importHtml();
+                      if (htmlImported) {
+                        if (!context.mounted) return;
+                        Navigator.pop(context);
+                      }
+                    },
+                    child: const Text('HTML'),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 16),

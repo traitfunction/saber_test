@@ -23,6 +23,12 @@ abstract class RoutePaths {
         '?path=${Uri.encodeQueryComponent(filePath)}'
         '&pdfPath=${Uri.encodeQueryComponent(pdfPath)}';
   }
+
+  static String editImportHtml(String filePath, String htmlPath) {
+    return '$edit'
+        '?path=${Uri.encodeQueryComponent(filePath)}'
+        '&htmlPath=${Uri.encodeQueryComponent(htmlPath)}';
+  }
 }
 
 abstract class HomeRoutes {

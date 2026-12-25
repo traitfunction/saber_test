@@ -22,6 +22,7 @@ import 'package:saber/components/canvas/canvas_gesture_detector.dart';
 import 'package:saber/components/canvas/canvas_image.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/components/canvas/save_indicator.dart';
+import 'package:saber/components/editor/html_import_dialog.dart';
 import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
@@ -34,6 +35,7 @@ import 'package:saber/components/toolbar/toolbar.dart';
 import 'package:saber/data/editor/editor_core_info.dart';
 import 'package:saber/data/editor/editor_exporter.dart';
 import 'package:saber/data/editor/editor_history.dart';
+import 'package:saber/data/editor/html_import_helper.dart';
 import 'package:saber/data/editor/note_outline.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/extensions/change_notifier_extensions.dart';
@@ -57,7 +59,7 @@ import 'package:super_clipboard/super_clipboard.dart';
 class const _PhotoInfo(final Uint8List bytes, final String extension);
 
 class Editor extends StatefulWidget {
-  new({super.key, String? path, this.customTitle, this.pdfPath})
+  new({super.key, String? path, this.customTitle, this.pdfPath, this.htmlPath})
     : initialPath = path != null
           ? Future.value(path)
           : FileManager.newFilePath('/'),
@@ -68,6 +70,7 @@ class Editor extends StatefulWidget {
 
   final String? customTitle;
   final String? pdfPath;
+  final String? htmlPath;
 
   /// The file extension used by the app.
   /// Files with this extension are
@@ -261,6 +264,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
     if (widget.pdfPath != null) {
       await importPdfFromFilePath(widget.pdfPath!);
+    }
+    if (widget.htmlPath != null) {
+      await importHtmlFromFilePath(widget.htmlPath!);
     }
   }
 
@@ -1484,6 +1490,147 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     return importPdfFromFilePath(file.path!);
   }
 
+  static const _htmlToPdfChannel = MethodChannel(
+    'com.adilhanney.saber/html_to_pdf',
+  );
+
+  /// Prompts the user to pick an HTML file, configure print margins/formula
+  /// protection, convert it silently to PDF via Android WebView, and import it.
+  Future<bool> importHtml() async {
+    if (!Editor.canRasterPdf) return false;
+    final file = await FilePicker.pickFile(
+      type: .custom,
+      allowedExtensions: ['html', 'htm'],
+    );
+    if (file?.path == null) return false;
+    return importHtmlFromFilePath(file!.path!);
+  }
+
+  Future<bool> importHtmlFromFilePath(String path) async {
+    if (!Platform.isAndroid) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前仅 Android 端支持静默导入 HTML')),
+        );
+      }
+      return false;
+    }
+
+    final fileName = p.basename(path);
+    HtmlImportOptions? options;
+    if (mounted) {
+      options = await showDialog<HtmlImportOptions>(
+        context: context,
+        builder: (context) => HtmlImportDialog(fileName: fileName),
+      );
+      if (options == null) return false;
+    } else {
+      options = const HtmlImportOptions();
+    }
+
+    var loadingDialogOpen = false;
+    if (mounted) {
+      loadingDialogOpen = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const AlertDialog(
+          content: Row(
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(width: 16),
+              Expanded(child: Text('正在排版 HTML 并等待公式渲染…')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    void closeLoadingDialog() {
+      if (!loadingDialogOpen || !mounted) return;
+      loadingDialogOpen = false;
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+
+    try {
+      final rawHtml = await File(path).readAsString();
+      final printCss = HtmlImportHelper.buildPrintCss(options);
+      final injectedHtml = HtmlImportHelper.injectPrintCss(rawHtml, printCss);
+      final outputPdfPath =
+          '${Directory.systemTemp.path}/saber_html_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      final parentDir = p.dirname(path);
+
+      final result = await _htmlToPdfChannel.invokeMapMethod<String, dynamic>(
+        'convertHtmlToPdf',
+        <String, dynamic>{
+          'htmlContent': injectedHtml,
+          'baseUrl': 'file://$parentDir/',
+          'outputPdfPath': outputPdfPath,
+          'headingJs': HtmlImportHelper.buildHeadingBridgeJs(),
+        },
+      );
+
+      final pdfPath = result?['pdfPath'] as String?;
+      if (pdfPath == null || !File(pdfPath).existsSync()) {
+        throw StateError('HTML 转换生成的 PDF 文件不存在');
+      }
+
+      final startPageIndex = coreInfo.pages.length - 1;
+      final imported = await importPdfFromFilePath(pdfPath);
+      if (!imported) {
+        closeLoadingDialog();
+        return false;
+      }
+
+      // Extract h1~h3 headings and map them onto the imported PDF pages.
+      final rawHeadingsJson = result?['headingsJson'] as String?;
+      var headingCount = 0;
+      if (rawHeadingsJson != null && rawHeadingsJson.isNotEmpty) {
+        final decoded = jsonDecode(rawHeadingsJson);
+        final headings = HtmlImportHelper.normalizeHeadings(decoded);
+        if (headings.isNotEmpty) {
+          final pdfPageCount = (coreInfo.pages.length - 1) - startPageIndex;
+          final shouldWrap = coreInfo.outline.isNotEmpty;
+          final nodes = HtmlImportHelper.headingsToOutlineNodes(
+            headings,
+            pageOffset: startPageIndex,
+            pdfPageCount: pdfPageCount,
+            totalPageCount: coreInfo.pages.length,
+            pdfSourceKey: path,
+            wrapInGroupTitle: shouldWrap ? fileName : null,
+          );
+          coreInfo.outline.addAll(nodes);
+          headingCount = headings.length;
+          if (mounted) setState(() {});
+          autosaveAfterDelay();
+        }
+      }
+
+      closeLoadingDialog();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              headingCount > 0
+                  ? '已导入 HTML（提取 $headingCount 个标题书签）'
+                  : '已导入 HTML 为 PDF 笔记',
+            ),
+          ),
+        );
+      }
+      return true;
+    } catch (e, st) {
+      log.warning('Failed to import HTML from $path: $e', e, st);
+      closeLoadingDialog();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('HTML 导入失败：$e')),
+        );
+      }
+      return false;
+    }
+  }
+
   Future<bool> importPdfFromFilePath(String path) async {
     final pdfDocument = await coreInfo.assetCache.pdfDocumentCache.load(path);
     if (pdfDocument.pages.isEmpty) {
@@ -2202,6 +2349,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       }),
       pickPhotos: _pickPhotos,
       importPdf: importPdf,
+      importHtml: importHtml,
       canRasterPdf: Editor.canRasterPdf,
       getIsWatchingServer: () => _watchServerTimer?.isActive ?? false,
       setIsWatchingServer: (bool watch) {
