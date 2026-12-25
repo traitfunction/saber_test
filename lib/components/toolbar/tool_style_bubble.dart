@@ -23,11 +23,13 @@ class _StylePreset {
   const new({
     required this.label,
     required this.icon,
+    required this.isSelected,
     required this.apply,
   });
 
   final String label;
   final IconData icon;
+  final bool Function() isSelected;
   final VoidCallback apply;
 }
 
@@ -91,6 +93,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
 
   late var _activePalette = widget.kind == ToolBubbleKind.highlighter ? 2 : 0;
   late List<int> _customColors = _loadCustomColors();
+  String? _selectedPresetOverride;
 
   List<int> _loadCustomColors() {
     final raw = stows.customPenColorsJson.value;
@@ -211,6 +214,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '钢笔',
             icon: Icons.edit,
+            isSelected: () {
+              final p = Pen.currentPen;
+              return p is! ShapePen &&
+                  p.pressureEnabled &&
+                  p.options.thinning < 0.72;
+            },
             apply: () {
               final c = Pen.currentPen.color;
               final s = Pen.currentPen.options.size.clamp(2.0, 12.0);
@@ -227,9 +236,15 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '圆珠笔',
             icon: Icons.create_outlined,
+            isSelected: () {
+              final p = Pen.currentPen;
+              return p is! ShapePen &&
+                  !p.pressureEnabled &&
+                  p.options.size > 2.3;
+            },
             apply: () {
               final c = Pen.currentPen.color;
-              final s = Pen.currentPen.options.size.clamp(2.0, 10.0);
+              final s = Pen.currentPen.options.size.clamp(2.8, 10.0);
               final p = Pen.ballpointPen()
                 ..color = c
                 ..pressureEnabled = false
@@ -243,6 +258,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '秀丽笔',
             icon: Icons.brush_outlined,
+            isSelected: () {
+              final p = Pen.currentPen;
+              return p is! ShapePen &&
+                  p.pressureEnabled &&
+                  p.options.thinning >= 0.72;
+            },
             apply: () {
               final c = Pen.currentPen.color;
               final p = Pen.fountainPen()
@@ -270,6 +291,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '细线笔',
             icon: Icons.horizontal_rule,
+            isSelected: () {
+              final p = Pen.currentPen;
+              return p is! ShapePen &&
+                  !p.pressureEnabled &&
+                  p.options.size <= 2.3;
+            },
             apply: () {
               final c = Pen.currentPen.color;
               final p = Pen.ballpointPen()
@@ -287,6 +314,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '图形笔',
             icon: Icons.interests_outlined,
+            isSelected: () => Pen.currentPen is ShapePen,
             apply: () {
               final c = Pen.currentPen.color;
               final p = ShapePen()
@@ -305,6 +333,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '自动铅',
             icon: Icons.edit_outlined,
+            isSelected: () => Pencil.currentPencil.options.size < 3.2,
             apply: () {
               final pencil = Pencil.currentPencil;
               pencil.options = Pen.pencilOptions.copyWith(
@@ -318,6 +347,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: 'HB 素描',
             icon: Icons.draw_outlined,
+            isSelected: () {
+              final s = Pencil.currentPencil.options.size;
+              return s >= 3.2 && s < 6.0;
+            },
             apply: () {
               final pencil = Pencil.currentPencil;
               pencil.options = Pen.pencilOptions.copyWith(size: 4.5);
@@ -328,6 +361,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '2B 浓黑',
             icon: Icons.gesture,
+            isSelected: () {
+              final s = Pencil.currentPencil.options.size;
+              return s >= 6.0 && s < 10.0;
+            },
             apply: () {
               final pencil = Pencil.currentPencil;
               pencil.options = Pen.pencilOptions.copyWith(
@@ -341,6 +378,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '木炭笔',
             icon: Icons.brush,
+            isSelected: () => Pencil.currentPencil.options.size >= 10.0,
             apply: () {
               final pencil = Pencil.currentPencil;
               pencil.options = Pen.pencilOptions.copyWith(
@@ -357,6 +395,9 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '窄行划重点',
             icon: Icons.format_underline,
+            isSelected: () =>
+                stows.lastHighlighterAlpha.value > 75 &&
+                Highlighter.currentHighlighter.options.size <= 27,
             apply: () {
               stows.lastHighlighterAlpha.value = 100;
               final hl = Highlighter.currentHighlighter;
@@ -369,6 +410,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '经典平头',
             icon: Icons.border_color_outlined,
+            isSelected: () =>
+                stows.lastHighlighterAlpha.value > 75 &&
+                Highlighter.currentHighlighter.options.size > 27 &&
+                Highlighter.currentHighlighter.options.size < 48,
             apply: () {
               stows.lastHighlighterAlpha.value = 100;
               final hl = Highlighter.currentHighlighter;
@@ -381,6 +426,9 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '宽幅涂块',
             icon: Icons.crop_7_5,
+            isSelected: () =>
+                stows.lastHighlighterAlpha.value > 75 &&
+                Highlighter.currentHighlighter.options.size >= 48,
             apply: () {
               stows.lastHighlighterAlpha.value = 90;
               final hl = Highlighter.currentHighlighter;
@@ -393,6 +441,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
           _StylePreset(
             label: '柔和淡彩',
             icon: Icons.opacity,
+            isSelected: () => stows.lastHighlighterAlpha.value <= 75,
             apply: () {
               stows.lastHighlighterAlpha.value = 60;
               final hl = Highlighter.currentHighlighter;
@@ -494,16 +543,46 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
             runSpacing: 6,
             children: [
               for (final preset in presets)
-                ActionChip(
-                  avatar: Icon(preset.icon, size: 15),
-                  label: Text(preset.label),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    preset.apply();
-                    setState(() {});
-                    widget.onUiUpdated();
-                  },
-                ),
+                () {
+                  final selected =
+                      _selectedPresetOverride == preset.label ||
+                      (_selectedPresetOverride == null && preset.isSelected());
+                  return ChoiceChip(
+                    avatar: Icon(
+                      preset.icon,
+                      size: 15,
+                      color: selected
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                    ),
+                    label: Text(
+                      preset.label,
+                      style: TextStyle(
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? colorScheme.onPrimaryContainer
+                            : colorScheme.onSurface,
+                      ),
+                    ),
+                    selected: selected,
+                    showCheckmark: false,
+                    selectedColor: colorScheme.primaryContainer,
+                    side: BorderSide(
+                      color: selected
+                          ? colorScheme.primary
+                          : colorScheme.outlineVariant,
+                      width: selected ? 1.8 : 1.0,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      _selectedPresetOverride = preset.label;
+                      preset.apply();
+                      setState(() {});
+                      widget.onUiUpdated();
+                    },
+                  );
+                }(),
             ],
           ),
         ],

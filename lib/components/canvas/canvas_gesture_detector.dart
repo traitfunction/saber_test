@@ -532,6 +532,9 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
         widget.onQuickTap?.call(event.position, event.kind);
       }
     }
+    if (event.kind != .stylus && event.kind != .invertedStylus) {
+      widget.onHoveringEnd();
+    }
     widget.updatePointerData(event.kind, null);
     final stillHeld =
         event.kind == .stylus &&
@@ -546,6 +549,7 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
   void _listenerPointerCancelEvent(PointerCancelEvent event) {
     _pointerDownPos.remove(event.pointer);
     _pointerDownTime.remove(event.pointer);
+    widget.onHoveringEnd();
     widget.updatePointerData(event.kind, null);
     _logSpen('cancel', event, false);
     if (stylusButtonWasPressed) {
@@ -611,13 +615,16 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
 
     return Stack(
       children: [
-        Listener(
-          onPointerDown: _listenerPointerEvent,
-          onPointerMove: _listenerPointerEvent,
-          onPointerUp: _listenerPointerUpEvent,
-          onPointerCancel: _listenerPointerCancelEvent,
-          onPointerHover: _listenerPointerHoverEvent,
-          child: GestureDetector(
+        MouseRegion(
+          opaque: false,
+          onExit: (_) => widget.onHoveringEnd(),
+          child: Listener(
+            onPointerDown: _listenerPointerEvent,
+            onPointerMove: _listenerPointerEvent,
+            onPointerUp: _listenerPointerUpEvent,
+            onPointerCancel: _listenerPointerCancelEvent,
+            onPointerHover: _listenerPointerHoverEvent,
+            child: GestureDetector(
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints containerBounds) {
                 this.containerBounds = containerBounds;
@@ -669,6 +676,7 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
               },
             ),
           ),
+        ),
         ),
         Positioned.fill(
           child: CanvasHud(

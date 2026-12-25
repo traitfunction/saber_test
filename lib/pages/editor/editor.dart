@@ -150,10 +150,12 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   DateTime? _lastEraserEventAt;
   double _smoothedEraserSpeed = 0;
   final _eraserCursor = ValueNotifier<EraserCursorState?>(null);
+  Timer? _hoverIdleTimer;
   final _bodyStackKey = GlobalKey();
 
-  /// Region screenshot capture overlay state.
+  /// Region screenshot capture overlay state + quick-paste fallback.
   var _isCapturingRegion = false;
+  Uint8List? _lastCapturedPng;
 
   var history = EditorHistory();
 
@@ -234,6 +236,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       if (!_tempEraserActive) return;
       _tempEraserActive = false;
       _pendingTempEraserExit = false;
+      _hoverIdleTimer?.cancel();
+      _eraserCursor.value = null;
       final prev = _toolBeforeTempEraser ?? _lastNonEraserTool;
       _toolBeforeTempEraser = null;
       _currentTool = prev;
@@ -1105,6 +1109,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
   void onHoveringEnd() {
     isHovering = false;
+    _hoverIdleTimer?.cancel();
     _eraserCursor.value = null;
   }
 
@@ -1121,7 +1126,16 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   void _handleHoverPosition(Offset globalPos) {
     if (currentTool is Eraser) {
       _updateEraserCursor(globalPos, (currentTool as Eraser).size);
+      // Safety net in case Samsung firmware skips ACTION_HOVER_EXIT when lifting
+      // the S Pen quickly out of hover proximity.
+      _hoverIdleTimer?.cancel();
+      _hoverIdleTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted && dragPageIndex == null) {
+          _eraserCursor.value = null;
+        }
+      });
     } else if (_eraserCursor.value != null) {
+      _hoverIdleTimer?.cancel();
       _eraserCursor.value = null;
     }
   }
@@ -1136,14 +1150,16 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     final renderBox = page.renderBox;
     if (bg is! PdfEditorImage || renderBox == null) return;
 
-    final links = await bg.ensureLinksLoaded();
+    final linkCount = await bg.ensureLinksLoaded();
     if (!mounted) return;
     final localPos = renderBox.globalToLocal(globalPos);
     final hit = bg.hitTestLink(localPos, page.size);
-    final destPage = hit?.dest?.pageNumber;
+    final destPage = hit?.targetPageNumber;
     debugPrint(
       'PDFLINK_DEBUG tap kind=${kind.name} page=$pageIndex pdfPage=${bg.pdfPage} '
-      'local=$localPos pageSize=${page.size} links=${links.length} hitDest=$destPage',
+      'local=(${localPos.dx.toStringAsFixed(1)},${localPos.dy.toStringAsFixed(1)}) '
+      'pageSize=(${page.size.width.toStringAsFixed(1)},${page.size.height.toStringAsFixed(1)}) '
+      'links=$linkCount hitPage=$destPage hitY=${hit?.targetYRatio?.toStringAsFixed(3)}',
     );
     if (destPage == null || destPage < 1) return;
 
@@ -1164,6 +1180,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         targetPdfPageNumber: destPage,
         pdfSourceKey: bg.pdfFile?.path ?? 'inline_pdf_${bg.id}.pdf',
         sourcePageIndex: pageIndex,
+        targetYRatio: hit?.targetYRatio,
       ),
     );
   }
@@ -1825,40 +1842,53 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     };
 
     final reader = await SystemClipboard.instance?.read();
-    if (reader == null) return;
-
     final List<_PhotoInfo> photoInfos = [];
     final List<ReadProgress> progresses = [];
 
-    for (final format in formats.keys) {
-      if (!reader.canProvide(format)) continue;
-      final progress = reader.getFile(format, (file) async {
-        final builder = BytesBuilder(copy: false);
-        await for (final chunk in file.getStream()) {
-          builder.add(chunk);
-        }
+    if (reader != null) {
+      for (final format in formats.keys) {
+        if (!reader.canProvide(format)) continue;
+        final progress = reader.getFile(format, (file) async {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in file.getStream()) {
+            builder.add(chunk);
+          }
 
-        final bytes = builder.takeBytes();
-        if (bytes.isEmpty) {
-          log.warning('Pasted empty file: $file (${formats[format]})');
-          return;
-        }
+          final bytes = builder.takeBytes();
+          if (bytes.isEmpty) {
+            log.warning('Pasted empty file: $file (${formats[format]})');
+            return;
+          }
 
-        final String extension;
-        if (file.fileName != null) {
-          extension = file.fileName!.substring(file.fileName!.lastIndexOf('.'));
-        } else {
-          extension = formats[format]!;
-        }
+          final String extension;
+          if (file.fileName != null) {
+            extension = file.fileName!.substring(file.fileName!.lastIndexOf('.'));
+          } else {
+            extension = formats[format]!;
+          }
 
-        photoInfos.add(_PhotoInfo(bytes, extension));
-      });
-      if (progress != null) progresses.add(progress);
+          photoInfos.add(_PhotoInfo(bytes, extension));
+        });
+        if (progress != null) progresses.add(progress);
+      }
+
+      while (progresses.isNotEmpty) {
+        progresses.removeWhere((progress) => progress.fraction.value == 1);
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
     }
 
-    while (progresses.isNotEmpty) {
-      progresses.removeWhere((progress) => progress.fraction.value == 1);
-      await Future.delayed(const Duration(milliseconds: 50));
+    if (photoInfos.isEmpty && _lastCapturedPng != null) {
+      photoInfos.add(_PhotoInfo(_lastCapturedPng!, '.png'));
+    }
+
+    if (photoInfos.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('剪贴板中暂无可粘贴的图片')),
+        );
+      }
+      return;
     }
 
     await _pickPhotos(photoInfos);
@@ -1999,6 +2029,10 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             _pendingTempEraserExit = false;
             _toolBeforeTempEraser = null;
             stylusButtonWasPressed = false;
+            if (tool is! Eraser) {
+              _hoverIdleTimer?.cancel();
+              _eraserCursor.value = null;
+            }
             // Allow EraserModal to update size/mode live without toggling off.
 
             currentTool = tool;
@@ -2504,12 +2538,12 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       if (bg is! PdfEditorImage) continue;
       final key = bg.pdfFile?.path ?? 'inline_pdf_${bg.id}.pdf';
       if (key == notification.pdfSourceKey && bg.pdfPage == targetPdfIndex) {
-        jumpToPage(i);
+        jumpToPage(i, yRatio: notification.targetYRatio);
         return;
       }
     }
     final fallback = targetPdfIndex.clamp(0, coreInfo.pages.length - 1);
-    jumpToPage(fallback);
+    jumpToPage(fallback, yRatio: notification.targetYRatio);
   }
 
   Future<void> _handleRegionCapture(
@@ -2590,13 +2624,23 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       final bytes = pngData.buffer.asUint8List();
 
       if (action == RegionCaptureAction.copy) {
+        _lastCapturedPng = bytes;
         final clipboard = SystemClipboard.instance;
         if (clipboard == null) throw StateError('系统剪贴板不可用');
         final item = DataWriterItem()..add(Formats.png(bytes));
         await clipboard.write([item]);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已复制截图到剪贴板')),
+            SnackBar(
+              content: const Text('已复制截图（也可点工具栏“粘贴”随时贴入）'),
+              duration: const Duration(seconds: 6),
+              action: SnackBarAction(
+                label: '立即贴入',
+                onPressed: () {
+                  unawaited(_pickPhotos([_PhotoInfo(bytes, '.png')]));
+                },
+              ),
+            ),
           );
         }
       } else if (action == RegionCaptureAction.save) {
@@ -2608,7 +2652,17 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             context: context,
           );
         }
+      } else if (action == RegionCaptureAction.share) {
+        if (mounted) {
+          await FileManager.exportFile(
+            '${coreInfo.fileName}_crop_${DateTime.now().millisecondsSinceEpoch}.png',
+            bytes,
+            isImage: false,
+            context: context,
+          );
+        }
       } else if (action == RegionCaptureAction.insert) {
+        _lastCapturedPng = bytes;
         await _pickPhotos([_PhotoInfo(bytes, '.png')]);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -2997,6 +3051,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     _watchServerTimer?.cancel();
     _lastSeenPointerCountTimer?.cancel();
     _jumpBackHideTimer?.cancel();
+    _hoverIdleTimer?.cancel();
     _eraserCursor.dispose();
 
     _removeKeybindings();

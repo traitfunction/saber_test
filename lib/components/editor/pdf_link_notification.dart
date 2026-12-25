@@ -7,6 +7,7 @@ class PdfLinkJumpNotification extends Notification {
     required this.targetPdfPageNumber,
     required this.pdfSourceKey,
     required this.sourcePageIndex,
+    this.targetYRatio,
   });
 
   /// 1-based page number inside the source PDF document.
@@ -17,4 +18,7 @@ class PdfLinkJumpNotification extends Notification {
 
   /// Notebook page index where the link was tapped.
   final int sourcePageIndex;
+
+  /// Optional 0.0 (top) to 1.0 (bottom) vertical offset on the target page.
+  final double? targetYRatio;
 }

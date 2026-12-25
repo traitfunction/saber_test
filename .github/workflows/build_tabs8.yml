@@ -42,6 +42,7 @@ jobs:
             lib/main.dart \
             lib/data/routes.dart \
             lib/data/editor/note_outline.dart \
+            lib/data/editor/pdf_internal_link_parser.dart \
             lib/data/editor/html_import_helper.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
@@ -72,6 +73,7 @@ jobs:
         run: |
           flutter test \
             test/note_outline_test.dart \
+            test/pdf_internal_link_parser_test.dart \
             test/html_import_helper_test.dart \
             test/page_layout_calculator_test.dart \
             test/partial_eraser_test.dart \

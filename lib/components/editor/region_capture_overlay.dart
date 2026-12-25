@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
-enum RegionCaptureAction { copy, save, insert, cancel }
+enum RegionCaptureAction { copy, save, insert, share, cancel }
 
 enum RegionCaptureMode { rect, lasso, fullPage }
 
@@ -221,10 +221,10 @@ class _RegionCaptureOverlayState extends State<RegionCaptureOverlay> {
             if (showActions)
               Positioned(
                 left: _mode == RegionCaptureMode.fullPage
-                    ? max(12.0, (screen.width - 280.0) / 2)
+                    ? max(12.0, (screen.width - 360.0) / 2)
                     : (rect?.left ?? 16).clamp(
                         12.0,
-                        max(12.0, screen.width - 312.0),
+                        max(12.0, screen.width - 368.0),
                       ),
                 bottom: _mode == RegionCaptureMode.fullPage ? 96 : null,
                 top: _mode == RegionCaptureMode.fullPage
@@ -238,7 +238,7 @@ class _RegionCaptureOverlayState extends State<RegionCaptureOverlay> {
                   color: colorScheme.surfaceContainerHigh,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
+                      horizontal: 6,
                       vertical: 4,
                     ),
                     child: _busy
@@ -250,38 +250,47 @@ class _RegionCaptureOverlayState extends State<RegionCaptureOverlay> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             ),
                           )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _trigger(RegionCaptureAction.copy),
-                                icon: const Icon(Icons.copy, size: 16),
-                                label: const Text('复制'),
-                              ),
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _trigger(RegionCaptureAction.save),
-                                icon: const Icon(Icons.download, size: 16),
-                                label: const Text('保存'),
-                              ),
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _trigger(RegionCaptureAction.insert),
-                                icon: const Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                  size: 16,
-                                ),
-                                label: const Text('贴入'),
-                              ),
-                              if (_mode != RegionCaptureMode.fullPage)
-                                IconButton(
-                                  tooltip: '重选',
-                                  icon: const Icon(Icons.refresh, size: 18),
+                        : SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TextButton.icon(
                                   onPressed: () =>
-                                      setState(_clearSelection),
+                                      _trigger(RegionCaptureAction.insert),
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('贴入'),
                                 ),
-                            ],
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      _trigger(RegionCaptureAction.copy),
+                                  icon: const Icon(Icons.copy, size: 16),
+                                  label: const Text('复制'),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      _trigger(RegionCaptureAction.save),
+                                  icon: const Icon(Icons.download, size: 16),
+                                  label: const Text('保存'),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      _trigger(RegionCaptureAction.share),
+                                  icon: const Icon(Icons.share, size: 16),
+                                  label: const Text('分享'),
+                                ),
+                                if (_mode != RegionCaptureMode.fullPage)
+                                  IconButton(
+                                    tooltip: '重选',
+                                    icon: const Icon(Icons.refresh, size: 18),
+                                    onPressed: () =>
+                                        setState(_clearSelection),
+                                  ),
+                              ],
+                            ),
                           ),
                   ),
                 ),

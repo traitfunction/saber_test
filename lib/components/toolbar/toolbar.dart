@@ -237,6 +237,7 @@ class _ToolbarState extends State<Toolbar> {
     required Widget icon,
   }) {
     final opaqueRing = ringColor.withAlpha(0xFF);
+    final size = selected ? 42.0 : 36.0;
     return GestureDetector(
       key: buttonKey,
       onLongPress: enabled ? onLongPress : null,
@@ -247,32 +248,63 @@ class _ToolbarState extends State<Toolbar> {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: enabled ? onTap : null,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected
-                    ? ringColor.withValues(alpha: 0.16)
-                    : Colors.transparent,
-                border: Border.all(
-                  color: enabled
-                      ? opaqueRing.withValues(alpha: selected ? 0.95 : 0.65)
-                      : opaqueRing.withValues(alpha: 0.25),
-                  width: selected ? 2.6 : 1.7,
-                ),
-              ),
-              child: Center(
-                child: IconTheme.merge(
-                  data: IconThemeData(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutCubic,
+                  width: size,
+                  height: size,
+                  transform: Matrix4.translationValues(0, selected ? -2 : 0, 0),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
                     color: selected
-                        ? opaqueRing
-                        : opaqueRing.withValues(alpha: enabled ? 0.85 : 0.35),
+                        ? opaqueRing.withValues(alpha: 0.24)
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: enabled
+                          ? opaqueRing.withValues(alpha: selected ? 1.0 : 0.48)
+                          : opaqueRing.withValues(alpha: 0.22),
+                      width: selected ? 3.0 : 1.5,
+                    ),
+                    boxShadow: selected && enabled
+                        ? [
+                            BoxShadow(
+                              color: opaqueRing.withValues(alpha: 0.38),
+                              blurRadius: 8,
+                              spreadRadius: 0.5,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
                   ),
-                  child: icon,
+                  child: Center(
+                    child: IconTheme.merge(
+                      data: IconThemeData(
+                        color: selected
+                            ? opaqueRing
+                            : opaqueRing.withValues(
+                                alpha: enabled ? 0.72 : 0.3,
+                              ),
+                      ),
+                      child: icon,
+                    ),
+                  ),
                 ),
-              ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  margin: const EdgeInsets.only(top: 2),
+                  width: selected ? 14 : 0,
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: selected && enabled
+                        ? opaqueRing
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -527,6 +559,13 @@ class _ToolbarState extends State<Toolbar> {
                   icon: Icons.photo,
                   cupertinoIcon: CupertinoIcons.photo,
                 ),
+              ),
+              ToolbarIconButton(
+                tooltip: '粘贴图片/截图',
+                enabled: !widget.readOnly,
+                onPressed: widget.paste,
+                padding: buttonPadding,
+                child: const Icon(Icons.content_paste, size: 19),
               ),
               ToolbarIconButton(
                 tooltip: t.editor.toolbar.text,
