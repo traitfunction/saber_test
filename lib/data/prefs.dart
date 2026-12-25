@@ -191,6 +191,28 @@ class Stows {
     false,
     volatile: !_isOnMainIsolate,
   );
+  final spenButtonMode = PlainStow(
+    'spenButtonMode',
+    SpenButtonMode.holdEraser,
+    codec: const EnumCodec(SpenButtonMode.values),
+    volatile: !_isOnMainIsolate,
+  );
+  final spenDebugLog = PlainStow(
+    'spenDebugLog',
+    false,
+    volatile: !_isOnMainIsolate,
+  );
+  final editorScrollAxis = PlainStow(
+    'editorScrollAxis',
+    Axis.vertical,
+    codec: const EnumCodec(Axis.values),
+    volatile: !_isOnMainIsolate,
+  );
+  final editorSoftSnap = PlainStow(
+    'editorSoftSnap',
+    false,
+    volatile: !_isOnMainIsolate,
+  );
   final hideFingerDrawingToggle = PlainStow(
     'hideFingerDrawingToggle',
     false,
@@ -401,6 +423,18 @@ class Stows {
   @pragma('vm:platform-const')
   static final isDesktop =
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+}
+
+/// How the S Pen side button switches to the eraser tool.
+enum SpenButtonMode {
+  /// Hold the side button to erase across multiple strokes; release restores the previous tool.
+  holdEraser,
+
+  /// Tap the side button to toggle between the eraser and the previous tool.
+  toggleEraser,
+
+  /// Ignore the side button.
+  disabled,
 }
 
 /// An [Stow] that transforms the value of another [Stow].

@@ -1,0 +1,74 @@
+name: Build Tab S8 APK (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "exp/**"
+
+jobs:
+  build-tabs8:
+    name: Build Tab S8 arm64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: "./.github/shared_workflows/install_apt_dependencies"
+
+      - name: Setup Flutter
+        uses: adil192/setup-flutter-submodule@v3
+        with:
+          flutter-path: submodules/flutter
+          no-save-caches: true
+
+      - name: Setup Android build tools
+        run: |
+          ANDROID_NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
+          echo "ANDROID_NDK=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK" >> $GITHUB_ENV
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> $GITHUB_ENV
+
+      - name: Disable Flutter CLI animations
+        run: flutter config --no-cli-animations
+
+      - name: Analyze modified files
+        run: |
+          flutter analyze --no-fatal-infos \
+            lib/data/editor/note_outline.dart \
+            lib/components/canvas/page_layout_calculator.dart \
+            lib/components/editor/outline_sheet.dart \
+            lib/data/prefs.dart \
+            lib/data/editor/editor_core_info.dart \
+            lib/components/canvas/canvas_gesture_detector.dart \
+            lib/components/toolbar/editor_bottom_sheet.dart \
+            lib/components/toolbar/editor_page_manager.dart \
+            lib/pages/editor/editor.dart
+
+      - name: Run unit tests
+        run: |
+          flutter test \
+            test/note_outline_test.dart \
+            test/page_layout_calculator_test.dart \
+            test/editor_current_page_test.dart \
+            test/stylus_test.dart
+
+      - name: Build arm64 APK
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+
+      - name: Collect APK
+        run: |
+          mkdir -p output
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk output/Saber-TabS8-arm64.apk
+          ls -lh output/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Saber-TabS8-arm64
+          path: output/Saber-TabS8-arm64.apk
+          retention-days: 14

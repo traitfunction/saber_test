@@ -31,6 +31,8 @@ class EditorBottomSheet extends StatefulWidget {
     required this.canRasterPdf,
     required this.getIsWatchingServer,
     required this.setIsWatchingServer,
+    required this.onChangeScrollAxis,
+    required this.onOpenOutline,
   });
 
   final bool invert;
@@ -49,6 +51,8 @@ class EditorBottomSheet extends StatefulWidget {
   final bool canRasterPdf;
   final bool Function() getIsWatchingServer;
   final void Function(bool) setIsWatchingServer;
+  final void Function(Axis axis) onChangeScrollAxis;
+  final VoidCallback onOpenOutline;
 
   @override
   State<EditorBottomSheet> createState() => _EditorBottomSheetState();
@@ -315,6 +319,87 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                     child: const Text('PDF'),
                   ),
               ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '阅读与 S Pen（Tab S8）',
+              style: TextTheme.of(context).titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(child: Text('翻页方向')),
+                SegmentedButton<Axis>(
+                  segments: const [
+                    ButtonSegment(
+                      value: Axis.vertical,
+                      label: Text('纵向'),
+                      icon: Icon(Icons.swap_vert, size: 18),
+                    ),
+                    ButtonSegment(
+                      value: Axis.horizontal,
+                      label: Text('横向'),
+                      icon: Icon(Icons.swap_horiz, size: 18),
+                    ),
+                  ],
+                  selected: {stows.editorScrollAxis.value},
+                  onSelectionChanged: (selection) => setState(() {
+                    widget.onChangeScrollAxis(selection.first);
+                  }),
+                ),
+              ],
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: .zero,
+              value: stows.editorSoftSnap.value,
+              title: const Text('轻柔页边吸附'),
+              subtitle: const Text('关闭时完全自由连续滚动，可稳定停在两页之间'),
+              onChanged: (value) => setState(() {
+                stows.editorSoftSnap.value = value;
+              }),
+            ),
+            const SizedBox(height: 4),
+            const Text('S Pen 侧键行为'),
+            const SizedBox(height: 6),
+            SegmentedButton<SpenButtonMode>(
+              segments: const [
+                ButtonSegment(
+                  value: SpenButtonMode.holdEraser,
+                  label: Text('按住橡皮'),
+                ),
+                ButtonSegment(
+                  value: SpenButtonMode.toggleEraser,
+                  label: Text('单击切换'),
+                ),
+                ButtonSegment(
+                  value: SpenButtonMode.disabled,
+                  label: Text('关闭'),
+                ),
+              ],
+              selected: {stows.spenButtonMode.value},
+              onSelectionChanged: (selection) => setState(() {
+                stows.spenButtonMode.value = selection.first;
+              }),
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: .zero,
+              value: stows.spenDebugLog.value,
+              title: const Text('S Pen 调试日志'),
+              subtitle: const Text('在 logcat 输出 SPEN_DEBUG 原始按键码'),
+              onChanged: (value) => setState(() {
+                stows.spenDebugLog.value = value;
+              }),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.bookmarks_outlined),
+                label: Text('打开目录与书签（${widget.coreInfo.outline.length}）'),
+                onPressed: () {
+                  Navigator.pop(context);
+                  widget.onOpenOutline();
+                },
+              ),
             ),
             const SizedBox(height: 16),
             if (stows.loggedIn) ...[

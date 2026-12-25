@@ -22,6 +22,7 @@ import 'package:saber/components/canvas/canvas_gesture_detector.dart';
 import 'package:saber/components/canvas/canvas_image.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/components/canvas/save_indicator.dart';
+import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
@@ -33,6 +34,7 @@ import 'package:saber/components/toolbar/toolbar.dart';
 import 'package:saber/data/editor/editor_core_info.dart';
 import 'package:saber/data/editor/editor_exporter.dart';
 import 'package:saber/data/editor/editor_history.dart';
+import 'package:saber/data/editor/note_outline.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/extensions/change_notifier_extensions.dart';
 import 'package:saber/data/extensions/matrix4_extensions.dart';
@@ -118,6 +120,25 @@ class EditorState extends State<Editor> {
     }
   }
 
+  double get scrollX {
+    final transformation = _transformationController.value;
+    final scale = transformation.approxScale;
+    final translation = transformation.getTranslation();
+    final gestureDetector = _canvasGestureDetectorKey.currentState;
+
+    if (gestureDetector == null) {
+      return translation.x / scale;
+    } else {
+      final middle = gestureDetector.containerBounds.maxWidth / 2;
+      return (translation.x - middle) / scale + middle;
+    }
+  }
+
+  /// Jump history stack for returning after clicking a bookmark/outline item.
+  final List<_JumpLocation> _jumpBackStack = <_JumpLocation>[];
+  Timer? _jumpBackHideTimer;
+  bool _showJumpBackPill = false;
+
   var history = EditorHistory();
 
   late bool needsNaming = widget.needsNaming && stows.editorPromptRename.value;
@@ -179,6 +200,29 @@ class EditorState extends State<Editor> {
   /// used since the stylus rear-end and stylus button currently act the same.
   /// If we add customized button bindings, we may have to separate this again.
   var stylusButtonWasPressed = false;
+  var _tempEraserActive = false;
+  var _pendingTempEraserExit = false;
+  Tool? _toolBeforeTempEraser;
+
+  void _setTemporaryEraser(bool active) {
+    if (active) {
+      _pendingTempEraserExit = false;
+      if (_tempEraserActive) return;
+      if (_currentTool is Eraser) return;
+      _toolBeforeTempEraser = _currentTool;
+      _tempEraserActive = true;
+      // Do NOT mutate stows.lastTool.value so force-closing mid-erase
+      // never leaves the user stuck on Eraser next session.
+      _currentTool = Eraser();
+    } else {
+      if (!_tempEraserActive) return;
+      _tempEraserActive = false;
+      _pendingTempEraserExit = false;
+      final prev = _toolBeforeTempEraser ?? _lastNonEraserTool;
+      _toolBeforeTempEraser = null;
+      _currentTool = prev;
+    }
+  }
 
   @override
   void initState() {
@@ -258,6 +302,83 @@ class EditorState extends State<Editor> {
     } else {
       setState(() {});
     }
+
+    // Backfill PDF outlines lazily for notes imported before EXP-02.
+    if (!NoteOutlineUtils.hasPdfOutline(coreInfo.outline) && _hasPdfPages) {
+      unawaited(_backfillPdfOutlines(silent: true));
+    }
+  }
+
+  bool get _hasPdfPages => coreInfo.pages.any(
+    (page) =>
+        page.backgroundImage is PdfEditorImage ||
+        page.images.any((img) => img is PdfEditorImage),
+  );
+
+  Future<int> _backfillPdfOutlines({bool silent = false}) async {
+    final groups = <String, ({PdfEditorImage image, int minPageIndex, int maxPdfPage})>{};
+    for (int i = 0; i < coreInfo.pages.length; i++) {
+      final bg = coreInfo.pages[i].backgroundImage;
+      if (bg is! PdfEditorImage) continue;
+      final key = bg.pdfFile?.path ?? 'inline_pdf_${bg.id}.pdf';
+      final existing = groups[key];
+      if (existing == null) {
+        groups[key] = (image: bg, minPageIndex: i, maxPdfPage: bg.pdfPage);
+      } else if (bg.pdfPage > existing.maxPdfPage) {
+        groups[key] = (
+          image: existing.image,
+          minPageIndex: existing.minPageIndex,
+          maxPdfPage: bg.pdfPage,
+        );
+      }
+    }
+    if (groups.isEmpty) return 0;
+
+    final existingKeys = NoteOutlineUtils.pdfSourceKeys(coreInfo.outline);
+    var addedTotal = 0;
+    final multiple =
+        groups.length > 1 || NoteOutlineUtils.hasPdfOutline(coreInfo.outline);
+
+    for (final entry in groups.entries) {
+      if (existingKeys.contains(entry.key) && silent) continue;
+      try {
+        final pdfDoc = await coreInfo.assetCache.pdfDocumentCache.load(
+          entry.key,
+          pdfBytes: entry.value.image.pdfBytes,
+        );
+        final pdfNodes = await pdfDoc.loadOutline();
+        if (pdfNodes.isEmpty) continue;
+        final sourceName = entry.value.image.pdfFile != null
+            ? p.basename(entry.value.image.pdfFile!.path)
+            : 'PDF';
+        final converted = NoteOutlineUtils.fromPdfOutline(
+          pdfNodes,
+          pageOffset: entry.value.minPageIndex,
+          pdfPageCount: pdfDoc.pages.length,
+          totalPageCount: coreInfo.pages.length,
+          pdfSourceKey: entry.key,
+          wrapInGroupTitle: multiple ? sourceName : null,
+        );
+        coreInfo.outline.addAll(converted);
+        addedTotal += _countOutlineNodes(converted);
+      } catch (e, st) {
+        log.warning('Failed to backfill PDF outline for ${entry.key}: $e', e, st);
+      }
+    }
+
+    if (addedTotal > 0 && mounted) {
+      setState(() {});
+      autosaveAfterDelay();
+    }
+    return addedTotal;
+  }
+
+  int _countOutlineNodes(List<NoteOutlineNode> nodes) {
+    int count = 0;
+    for (final n in nodes) {
+      count += 1 + _countOutlineNodes(n.children);
+    }
+    return count;
   }
 
   void _setState() => setState(() {});
@@ -318,24 +439,28 @@ class EditorState extends State<Editor> {
       // scroll to the last page (only if we're below the last page)
 
       final scrollY = this.scrollY;
+      final size = MediaQuery.sizeOf(context);
+      final axis = stows.editorScrollAxis.value;
       late final topOfLastPage = -CanvasGestureDetector.getTopOfPage(
         pageIndex: coreInfo.pages.length - 1,
         pages: coreInfo.pages,
-        screenWidth: MediaQuery.sizeOf(context).width,
+        screenWidth: size.width,
+        screenHeight: size.height,
+        axis: axis,
       );
       final bottomOfLastPage = -CanvasGestureDetector.getTopOfPage(
         pageIndex: coreInfo.pages.length,
         pages: coreInfo.pages,
-        screenWidth: MediaQuery.sizeOf(context).width,
+        screenWidth: size.width,
+        screenHeight: size.height,
+        axis: axis,
       );
 
-      if (scrollY < bottomOfLastPage) {
-        _transformationController.value = Matrix4.translationValues(
-          0,
-          // Slight upwards offset so that the page is not flush with the top of the screen
-          topOfLastPage + 50,
-          0,
-        );
+      final scrollOffset = axis == Axis.vertical ? scrollY : scrollX;
+      if (scrollOffset < bottomOfLastPage) {
+        _transformationController.value = axis == Axis.vertical
+            ? Matrix4.translationValues(0, topOfLastPage + 50, 0)
+            : Matrix4.translationValues(topOfLastPage + 50, 0, 0);
       }
     }
   }
@@ -388,6 +513,11 @@ class EditorState extends State<Editor> {
           final page = coreInfo.pages[i];
           page.updatePageIndex(i);
         }
+        NoteOutlineUtils.remapOnInsert(
+          coreInfo.outline,
+          insertIndex: historic.pageIndex,
+          count: 1,
+        );
 
       case (final HistoricMultiplePageDelete historic):
         // make sure we already have a (blank/otherwise) page at this index
@@ -405,6 +535,11 @@ class EditorState extends State<Editor> {
           final page = coreInfo.pages[i];
           page.updatePageIndex(i);
         }
+        NoteOutlineUtils.remapOnInsert(
+          coreInfo.outline,
+          insertIndex: historic.pageIndex,
+          count: historic.pages.length,
+        );
 
       case (final HistoricPageInsert historic):
         // remove the page at the given index
@@ -415,6 +550,11 @@ class EditorState extends State<Editor> {
           final page = coreInfo.pages[i];
           page.updatePageIndex(i);
         }
+        NoteOutlineUtils.remapOnDelete(
+          coreInfo.outline,
+          deleteIndex: historic.pageIndex,
+          count: 1,
+        );
 
       case (final HistoricMultiplePageInsert historic):
         // remove the page at the given index
@@ -428,6 +568,11 @@ class EditorState extends State<Editor> {
           final page = coreInfo.pages[i];
           page.updatePageIndex(i);
         }
+        NoteOutlineUtils.remapOnDelete(
+          coreInfo.outline,
+          deleteIndex: historic.pageIndex,
+          count: historic.pages.length,
+        );
 
       case (final HistoricMove historic):
         for (final stroke in historic.strokes) {
@@ -781,11 +926,17 @@ class EditorState extends State<Editor> {
         history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
       } else if (currentTool is Eraser) {
         final erased = (currentTool as Eraser).onDragEnd();
-        if (stylusButtonWasPressed || stows.disableEraserAfterUse.value) {
-          // restore previous tool
+        if (_pendingTempEraserExit) {
+          // Button was released mid-stroke; now that undo history is ready,
+          // restore the user's previous writing tool cleanly.
+          stylusButtonWasPressed = false;
+          _setTemporaryEraser(false);
+        } else if (!_tempEraserActive && stows.disableEraserAfterUse.value) {
+          // Only auto-revert if this was a normal toolbar eraser stroke.
           stylusButtonWasPressed = false;
           currentTool = _lastNonEraserTool;
         }
+        dragPageIndex = null;
         if (erased.isEmpty) return;
         history.recordChange(HistoricDelete(strokes: erased, images: []));
       } else if (currentTool is Select) {
@@ -852,18 +1003,29 @@ class EditorState extends State<Editor> {
   }
 
   void onStylusButtonChanged(bool buttonIsPressed) {
-    stylusButtonWasPressed |= buttonIsPressed;
+    final mode = stows.spenButtonMode.value;
+    if (mode == SpenButtonMode.disabled) return;
 
-    if (!isHovering) return;
-    if (buttonIsPressed) {
-      // button pressed while hovering, switch to Eraser
-      if (currentTool is! Eraser) {
-        currentTool = Eraser();
+    if (mode == SpenButtonMode.toggleEraser) {
+      if (buttonIsPressed) {
+        stylusButtonWasPressed = true;
+        _setTemporaryEraser(!_tempEraserActive);
+        if (mounted) setState(() {});
       }
+      return;
+    }
+
+    // holdEraser (Noteshelf-style): hold side button to erase across multiple
+    // strokes; release to restore previous tool immediately (or right after
+    // the active erase stroke finishes so undo history stays intact).
+    stylusButtonWasPressed = buttonIsPressed;
+    if (buttonIsPressed) {
+      _setTemporaryEraser(true);
     } else {
-      // button was released while hovering, switch back to non-Eraser
-      if (currentTool is Eraser) {
-        currentTool = _lastNonEraserTool;
+      if (dragPageIndex != null && _tempEraserActive) {
+        _pendingTempEraserExit = true;
+      } else {
+        _setTemporaryEraser(false);
       }
     }
 
@@ -1309,6 +1471,32 @@ class EditorState extends State<Editor> {
       HistoricMultiplePageInsert(pageIndex: startPageIndex, pages: newPages),
     );
 
+    // EXP-02: Preserve original PDF bookmarks/outline tree.
+    NoteOutlineUtils.remapOnInsert(
+      coreInfo.outline,
+      insertIndex: startPageIndex,
+      count: newPages.length,
+    );
+    try {
+      final pdfOutline = await pdfDocument.loadOutline();
+      if (pdfOutline.isNotEmpty) {
+        final shouldWrap =
+            NoteOutlineUtils.hasPdfOutline(coreInfo.outline) ||
+            coreInfo.outline.isNotEmpty;
+        final converted = NoteOutlineUtils.fromPdfOutline(
+          pdfOutline,
+          pageOffset: startPageIndex,
+          pdfPageCount: pdfDocument.pages.length,
+          totalPageCount: coreInfo.pages.length,
+          pdfSourceKey: path,
+          wrapInGroupTitle: shouldWrap ? p.basename(path) : null,
+        );
+        coreInfo.outline.addAll(converted);
+      }
+    } catch (e, st) {
+      log.warning('Failed to load PDF outline from $path: $e', e, st);
+    }
+
     if (mounted) setState(() {});
 
     autosaveAfterDelay();
@@ -1452,6 +1640,7 @@ class EditorState extends State<Editor> {
       initialPageIndex: coreInfo.initialPageIndex,
       pageBuilder: pageBuilder,
       isTextEditing: () => currentTool == Tool.textEditing,
+      scrollAxis: stows.editorScrollAxis.value,
       placeholderPageBuilder: (BuildContext context, int pageIndex) {
         return Canvas(
           path: coreInfo.filePath,
@@ -1489,6 +1678,11 @@ class EditorState extends State<Editor> {
         child: Toolbar(
           readOnly: coreInfo.readOnly,
           setTool: (tool) {
+            // Clear any temporary S Pen eraser state when user picks a tool.
+            _tempEraserActive = false;
+            _pendingTempEraserExit = false;
+            _toolBeforeTempEraser = null;
+            stylusButtonWasPressed = false;
             if (tool is Eraser && currentTool is Eraser) {
               // setTool(Eraser) is a special case to toggle the eraser on/off
               tool = _lastNonEraserTool;
@@ -1739,14 +1933,29 @@ class EditorState extends State<Editor> {
                     tooltip: t.editor.menu.insertPage,
                     onPressed: () => setState(() {
                       final currentPageIndex = this.currentPageIndex;
+                      final size = MediaQuery.sizeOf(context);
                       insertPageAfter(currentPageIndex);
                       CanvasGestureDetector.scrollToPage(
                         pageIndex: currentPageIndex + 1,
                         pages: coreInfo.pages,
-                        screenWidth: MediaQuery.sizeOf(context).width,
+                        screenWidth: size.width,
+                        screenHeight: size.height,
+                        axis: stows.editorScrollAxis.value,
                         transformationController: _transformationController,
                       );
                     }),
+                  ),
+                  IconButton(
+                    icon: Badge(
+                      isLabelVisible: coreInfo.outline.isNotEmpty,
+                      smallSize: 8,
+                      child: const AdaptiveIcon(
+                        icon: Icons.bookmarks_outlined,
+                        cupertinoIcon: CupertinoIcons.bookmark,
+                      ),
+                    ),
+                    tooltip: '目录与书签',
+                    onPressed: _openOutlineSheet,
                   ),
                   IconButton(
                     icon: const AdaptiveIcon(
@@ -1783,7 +1992,63 @@ class EditorState extends State<Editor> {
                   ),
                 ],
               ),
-        body: body,
+        body: Stack(
+          children: [
+            body,
+            if (_showJumpBackPill && _jumpBackStack.isNotEmpty)
+              Positioned(
+                bottom: 84,
+                left: 16,
+                child: SafeArea(
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(24),
+                    color: colorScheme.primaryContainer,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _jumpBackFromHistory,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.arrow_back,
+                              size: 16,
+                              color: colorScheme.onPrimaryContainer,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '返回第 ${_jumpBackStack.last.pageIndex + 1} 页',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: colorScheme.onPrimaryContainer,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: () => setState(() {
+                                _jumpBackHideTimer?.cancel();
+                                _showJumpBackPill = false;
+                              }),
+                              child: Icon(
+                                Icons.close,
+                                size: 15,
+                                color: colorScheme.onPrimaryContainer,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
         floatingActionButton:
             (DynamicMaterialApp.isFullscreen &&
                 !stows.editorToolbarShowInFullscreen.value)
@@ -1883,7 +2148,122 @@ class EditorState extends State<Editor> {
           }
         }
       },
+      onChangeScrollAxis: _changeScrollAxis,
+      onOpenOutline: _openOutlineSheet,
     );
+  }
+
+  void _changeScrollAxis(Axis axis) {
+    if (stows.editorScrollAxis.value == axis) return;
+    final preservedPage = currentPageIndex;
+    stows.editorScrollAxis.value = axis;
+    CanvasTransformCache.remove(coreInfo.filePath);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final size = MediaQuery.sizeOf(context);
+      CanvasGestureDetector.scrollToPage(
+        pageIndex: preservedPage,
+        pages: coreInfo.pages,
+        screenWidth: size.width,
+        screenHeight: size.height,
+        axis: axis,
+        transformationController: _transformationController,
+      );
+    });
+  }
+
+  void _openOutlineSheet() {
+    final size = MediaQuery.sizeOf(context);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: ColorScheme.of(context).surface,
+      constraints: BoxConstraints(
+        maxWidth: size.width >= 700 ? 520 : double.infinity,
+      ),
+      builder: (context) => OutlineSheet(
+        outline: coreInfo.outline,
+        currentPageIndex: currentPageIndex,
+        totalPages: coreInfo.pages.length,
+        hasPdfPages: _hasPdfPages,
+        onJumpTo: (pageIndex, {double? yRatio}) =>
+            jumpToPage(pageIndex, yRatio: yRatio),
+        onAddUserBookmark: (title, pageIndex, colorValue) async {
+          coreInfo.outline.add(
+            NoteOutlineNode(
+              id: NoteOutlineUtils.nextId('user'),
+              title: title,
+              targetPageIndex: pageIndex,
+              source: NoteOutlineSource.user,
+              colorValue: colorValue,
+            ),
+          );
+          setState(() {});
+          autosaveAfterDelay();
+        },
+        onRenameNode: (node, newTitle) {
+          node.title = newTitle;
+          setState(() {});
+          autosaveAfterDelay();
+        },
+        onDeleteNode: (node) {
+          NoteOutlineUtils.removeById(coreInfo.outline, node.id);
+          setState(() {});
+          autosaveAfterDelay();
+        },
+        onReloadPdfOutline: () => _backfillPdfOutlines(silent: false),
+      ),
+    );
+  }
+
+  void jumpToPage(
+    int pageIndex, {
+    double? yRatio,
+    bool recordHistory = true,
+  }) {
+    if (!mounted || coreInfo.pages.isEmpty) return;
+    final target = pageIndex.clamp(0, coreInfo.pages.length - 1);
+    final current = currentPageIndex;
+    if (recordHistory && target != current) {
+      if (_jumpBackStack.isEmpty || _jumpBackStack.last.pageIndex != current) {
+        _jumpBackStack.add(
+          _JumpLocation(
+            pageIndex: current,
+            transform: _transformationController.value.clone(),
+          ),
+        );
+        if (_jumpBackStack.length > 15) _jumpBackStack.removeAt(0);
+      }
+      _jumpBackHideTimer?.cancel();
+      _showJumpBackPill = true;
+      _jumpBackHideTimer = Timer(const Duration(seconds: 12), () {
+        if (mounted) setState(() => _showJumpBackPill = false);
+      });
+    }
+
+    final size = MediaQuery.sizeOf(context);
+    CanvasGestureDetector.scrollToPage(
+      pageIndex: target,
+      pages: coreInfo.pages,
+      screenWidth: size.width,
+      screenHeight: size.height,
+      axis: stows.editorScrollAxis.value,
+      yRatio: yRatio,
+      transformationController: _transformationController,
+    );
+    setState(() {});
+  }
+
+  void _jumpBackFromHistory() {
+    if (_jumpBackStack.isEmpty) return;
+    final previous = _jumpBackStack.removeLast();
+    _transformationController.value = previous.transform;
+    _jumpBackHideTimer?.cancel();
+    setState(() {
+      _showJumpBackPill = _jumpBackStack.isNotEmpty;
+    });
   }
 
   Widget pageBuilder(BuildContext context, int pageIndex) {
@@ -1958,6 +2338,11 @@ class EditorState extends State<Editor> {
           backgroundImage: page.backgroundImage?.copy()?..pageIndex += 1,
         );
         coreInfo.pages.insert(pageIndex + 1, newPage);
+        NoteOutlineUtils.remapOnInsert(
+          coreInfo.outline,
+          insertIndex: pageIndex + 1,
+          count: 1,
+        );
         listenToQuillChanges(newPage.quill, pageIndex + 1);
         history.recordChange(
           HistoricPageInsert(pageIndex: pageIndex + 1, page: newPage),
@@ -1968,6 +2353,11 @@ class EditorState extends State<Editor> {
       deletePage: (int pageIndex) => setState(() {
         if (coreInfo.readOnly) return;
         final page = coreInfo.pages.removeAt(pageIndex);
+        NoteOutlineUtils.remapOnDelete(
+          coreInfo.outline,
+          deleteIndex: pageIndex,
+          count: 1,
+        );
         createPage(pageIndex - 1);
         history.recordChange(
           HistoricPageDelete(pageIndex: pageIndex, page: page),
@@ -1982,6 +2372,11 @@ class EditorState extends State<Editor> {
     if (coreInfo.readOnly) return;
     final page = EditorPage();
     coreInfo.pages.insert(pageIndex + 1, page);
+    NoteOutlineUtils.remapOnInsert(
+      coreInfo.outline,
+      insertIndex: pageIndex + 1,
+      count: 1,
+    );
     listenToQuillChanges(page.quill, pageIndex + 1);
     history.recordChange(
       HistoricPageInsert(pageIndex: pageIndex + 1, page: page),
@@ -2060,11 +2455,14 @@ class EditorState extends State<Editor> {
   int get currentPageIndex {
     if (!mounted) return _lastCurrentPageIndex;
 
-    final screenWidth = MediaQuery.sizeOf(context).width;
+    final size = MediaQuery.sizeOf(context);
+    final axis = stows.editorScrollAxis.value;
 
     return _lastCurrentPageIndex = getPageIndexFromScrollPosition(
-      scrollY: -scrollY,
-      screenWidth: screenWidth,
+      scrollY: axis == Axis.vertical ? -scrollY : -scrollX,
+      screenWidth: size.width,
+      screenHeight: size.height,
+      axis: axis,
       pages: coreInfo.pages,
     );
   }
@@ -2073,20 +2471,24 @@ class EditorState extends State<Editor> {
   static int getPageIndexFromScrollPosition({
     required double scrollY,
     required double screenWidth,
+    double? screenHeight,
+    Axis axis = Axis.vertical,
     required List<EditorPage> pages,
   }) {
     for (int pageIndex = 0; pageIndex < pages.length; pageIndex++) {
       final bottomOfPage = CanvasGestureDetector.getTopOfPage(
-        pageIndex: pageIndex + 1, // top of next page
+        pageIndex: pageIndex + 1, // top/left of next page
         pages: pages,
         screenWidth: screenWidth,
+        screenHeight: screenHeight,
+        axis: axis,
       );
 
       if (scrollY < bottomOfPage) {
         return pageIndex;
       }
     }
-    // below the last page
+    // below/beyond the last page
     return pages.length - 1;
   }
 
@@ -2099,6 +2501,7 @@ class EditorState extends State<Editor> {
     _delayedSaveTimer?.cancel();
     _watchServerTimer?.cancel();
     _lastSeenPointerCountTimer?.cancel();
+    _jumpBackHideTimer?.cancel();
 
     _removeKeybindings();
 
@@ -2124,4 +2527,11 @@ class EditorState extends State<Editor> {
       coreInfo.dispose();
     }
   }
+}
+
+class _JumpLocation {
+  const _JumpLocation({required this.pageIndex, required this.transform});
+
+  final int pageIndex;
+  final Matrix4 transform;
 }

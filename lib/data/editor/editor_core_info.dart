@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:saber/components/canvas/_asset_cache.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
+import 'package:saber/data/editor/note_outline.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/file_manager/file_manager.dart';
 import 'package:saber/data/flavor_config.dart';
@@ -75,6 +76,9 @@ class EditorCoreInfo {
   /// Stores the current page index so that it can be restored when the file is reloaded.
   int? initialPageIndex;
 
+  /// PDF-imported outline tree and user bookmarks (persisted via optional `'o'` field).
+  List<NoteOutlineNode> outline;
+
   static final placeholder =
       EditorCoreInfo._(
         filePath: '',
@@ -86,6 +90,7 @@ class EditorCoreInfo {
         lineThickness: stows.lastLineThickness.value,
         pages: [],
         initialPageIndex: null,
+        outline: [],
         assetCache: null,
       ).._migrateOldStrokesAndImages(
         fileVersion: sbnVersion,
@@ -105,6 +110,7 @@ class EditorCoreInfo {
       lineHeight = stows.lastLineHeight.value,
       lineThickness = stows.lastLineThickness.value,
       pages = [],
+      outline = [],
       assetCache = AssetCache();
 
   new _({
@@ -117,8 +123,10 @@ class EditorCoreInfo {
     required this.lineThickness,
     required this.pages,
     required this.initialPageIndex,
+    List<NoteOutlineNode>? outline,
     required AssetCache? assetCache,
-  }) : assetCache = assetCache ?? AssetCache() {
+  }) : outline = outline ?? [],
+       assetCache = assetCache ?? AssetCache() {
     _handleEmptyImageIds();
   }
 
@@ -192,6 +200,7 @@ class EditorCoreInfo {
           assetCache: assetCache,
         ),
         initialPageIndex: json['c'] as int?,
+        outline: NoteOutlineUtils.listFromJson(json['o']),
         assetCache: assetCache,
       )
       .._migrateOldStrokesAndImages(
@@ -217,6 +226,7 @@ class EditorCoreInfo {
        lineHeight = stows.lastLineHeight.value,
        lineThickness = stows.lastLineThickness.value,
        pages = [],
+       outline = [],
        assetCache = AssetCache() {
     _migrateOldStrokesAndImages(
       fileVersion: 0,
@@ -482,6 +492,8 @@ class EditorCoreInfo {
       'lt': lineThickness,
       'z': pages.map((EditorPage page) => page.toJson(assets)).toList(),
       'c': initialPageIndex,
+      if (outline.isNotEmpty)
+        'o': outline.map((NoteOutlineNode node) => node.toJson()).toList(),
     };
 
     return (json, assets);
@@ -543,6 +555,7 @@ class EditorCoreInfo {
     int? lineHeight,
     int? lineThickness,
     List<EditorPage>? pages,
+    List<NoteOutlineNode>? outline,
   }) {
     return EditorCoreInfo._(
       filePath: filePath ?? this.filePath,
@@ -554,6 +567,7 @@ class EditorCoreInfo {
       lineThickness: lineThickness ?? this.lineThickness,
       pages: pages ?? this.pages,
       initialPageIndex: initialPageIndex,
+      outline: outline ?? this.outline,
       assetCache: assetCache,
     );
   }

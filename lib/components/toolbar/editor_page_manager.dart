@@ -5,6 +5,8 @@ import 'package:saber/components/canvas/canvas_preview.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/saber_theme.dart';
 import 'package:saber/data/editor/editor_core_info.dart';
+import 'package:saber/data/editor/note_outline.dart';
+import 'package:saber/data/prefs.dart';
 import 'package:saber/i18n/strings.g.dart';
 
 class EditorPageManager extends StatefulWidget {
@@ -36,17 +38,25 @@ class EditorPageManager extends StatefulWidget {
 }
 
 class _EditorPageManagerState extends State<EditorPageManager> {
-  void scrollToPage(int pageIndex) => CanvasGestureDetector.scrollToPage(
-    pageIndex: pageIndex,
-    pages: widget.coreInfo.pages,
-    screenWidth: MediaQuery.sizeOf(context).width,
-    transformationController: widget.transformationController,
-  );
+  void scrollToPage(int pageIndex) {
+    final size = MediaQuery.sizeOf(context);
+    CanvasGestureDetector.scrollToPage(
+      pageIndex: pageIndex,
+      pages: widget.coreInfo.pages,
+      screenWidth: size.width,
+      screenHeight: size.height,
+      axis: stows.editorScrollAxis.value,
+      transformationController: widget.transformationController,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final platform = Theme.of(context).platform;
     final cupertino = platform.isCupertino;
+    final bookmarkedPages = NoteOutlineUtils.collectUserBookmarkedPages(
+      widget.coreInfo.outline,
+    );
     return SizedBox(
       width: cupertino ? null : 300,
       height: cupertino ? 600 : null,
@@ -67,8 +77,22 @@ class _EditorPageManagerState extends State<EditorPageManager> {
                   Row(
                     mainAxisAlignment: .spaceAround,
                     children: [
-                      Text(
-                        '${pageIndex + 1} / ${widget.coreInfo.pages.length}',
+                      Row(
+                        mainAxisSize: .min,
+                        children: [
+                          Text(
+                            '${pageIndex + 1} / ${widget.coreInfo.pages.length}',
+                          ),
+                          if (bookmarkedPages.contains(pageIndex))
+                            const Padding(
+                              padding: .only(left: 4),
+                              child: Icon(
+                                Icons.bookmark,
+                                size: 16,
+                                color: Colors.amber,
+                              ),
+                            ),
+                        ],
                       ),
                       ConstrainedBox(
                         constraints: BoxConstraints(
@@ -165,6 +189,12 @@ class _EditorPageManagerState extends State<EditorPageManager> {
             final page = widget.coreInfo.pages[i];
             page.updatePageIndex(i);
           }
+
+          NoteOutlineUtils.remapOnReorder(
+            widget.coreInfo.outline,
+            oldIndex: oldIndex,
+            newIndex: newIndex,
+          );
 
           widget.redrawAndSave();
         },
