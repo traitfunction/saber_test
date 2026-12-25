@@ -20,7 +20,7 @@ class LaserPointer extends Tool {
   ToolId get toolId => .laserPointer;
 
   static const outerColor = Colors.red;
-  Color color = Color(stows.lastLaserColor.value);
+  late Color color = Color(stows.lastLaserColor.value);
   final pressureEnabled = false;
   late StrokeOptions options = StrokeOptions(
     size: stows.lastLaserSize.value,

@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saber/data/editor/page.dart';
+import 'package:saber/data/flavor_config.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/pen.dart';
 
 void main() {
+  FlavorConfig.setup();
   group('Laser fade', () {
     final laserPointer = LaserPointer.currentLaserPointer;
     const strokePointDelays = [
