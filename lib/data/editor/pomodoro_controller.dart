@@ -193,10 +193,12 @@ class PomodoroController extends ChangeNotifier {
   PomodoroStats stats({DateTime? now}) =>
       PomodoroStats.compute(_records, now: now);
 
-  Duration get remaining {
+  Duration get remaining => remainingAt(DateTime.now());
+
+  Duration remainingAt(DateTime now) {
     final end = _targetEndAt;
     if (end == null) return _pausedRemaining;
-    final diff = end.difference(DateTime.now());
+    final diff = end.difference(now);
     return diff.isNegative ? Duration.zero : diff;
   }
 
@@ -312,7 +314,7 @@ class PomodoroController extends ChangeNotifier {
   /// added, or `false` if elapsed time was too short (< 10s).
   bool logAndReset({DateTime? now}) {
     final ts = now ?? DateTime.now();
-    final elapsed = totalDuration - remaining;
+    final elapsed = totalDuration - remainingAt(ts);
     final elapsedSeconds = elapsed.inSeconds;
     if (elapsedSeconds < 10) return false;
     final started = _sessionStartedAt ?? ts.subtract(elapsed);
