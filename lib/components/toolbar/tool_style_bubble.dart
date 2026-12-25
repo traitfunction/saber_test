@@ -142,6 +142,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       widget.kind == ToolBubbleKind.highlighter ? '斑马淡彩' : _orderedPalettes.first.name;
   late List<int> _customColors = _loadCustomColors();
   String? _selectedPresetOverride;
+  var _shapeOptionsExpanded = false;
 
   List<_PaletteGroup> _allPalettes() {
     final map = {for (final p in _palettes) p.name: p};
@@ -965,17 +966,141 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         ],
         if (widget.kind == ToolBubbleKind.shape) ...[
           const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: _openCustomShapeLibrary,
-              icon: const Icon(Icons.draw_outlined, size: 15),
-              label: const Text('我的自定义形状库（录入/管理）'),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _openCustomShapeLibrary,
+                icon: const Icon(Icons.draw_outlined, size: 15),
+                label: const Text('我的形状库'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(
+                  () => _shapeOptionsExpanded = !_shapeOptionsExpanded,
+                ),
+                icon: Icon(
+                  _shapeOptionsExpanded
+                      ? Icons.expand_less
+                      : Icons.tune_rounded,
+                  size: 16,
+                ),
+                label: Text(_shapeOptionsExpanded ? '收起参数' : '更多参数'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
+          ),
+          if (_shapeOptionsExpanded) ...[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('实线'),
+                        visualDensity: VisualDensity.compact,
+                        showCheckmark: false,
+                        selected: !ShapePen.dashed,
+                        onSelected: (_) =>
+                            setState(() => ShapePen.dashed = false),
+                      ),
+                      ChoiceChip(
+                        label: const Text('虚线'),
+                        visualDensity: VisualDensity.compact,
+                        showCheckmark: false,
+                        selected: ShapePen.dashed,
+                        onSelected: (_) =>
+                            setState(() => ShapePen.dashed = true),
+                      ),
+                      FilterChip(
+                        label: const Text('角度吸附'),
+                        visualDensity: VisualDensity.compact,
+                        selected: ShapePen.angleSnap,
+                        onSelected: (v) =>
+                            setState(() => ShapePen.angleSnap = v),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '坐标系预设（拖动方向决定箭头朝向）',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('十字四象限'),
+                        visualDensity: VisualDensity.compact,
+                        showCheckmark: false,
+                        selected: !ShapePen.firstQuadrantAxes,
+                        onSelected: (_) => setState(
+                          () => ShapePen.firstQuadrantAxes = false,
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('第一象限'),
+                        visualDensity: VisualDensity.compact,
+                        showCheckmark: false,
+                        selected: ShapePen.firstQuadrantAxes,
+                        onSelected: (_) => setState(
+                          () => ShapePen.firstQuadrantAxes = true,
+                        ),
+                      ),
+                      FilterChip(
+                        label: const Text('带刻度线'),
+                        visualDensity: VisualDensity.compact,
+                        selected: ShapePen.axisTicks,
+                        onSelected: (v) =>
+                            setState(() => ShapePen.axisTicks = v),
+                      ),
+                    ],
+                  ),
+                  if (ShapePen.axisTicks)
+                    Row(
+                      children: [
+                        Text(
+                          '刻度数 ${ShapePen.axisTickCount}',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                        Expanded(
+                          child: Slider(
+                            value: ShapePen.axisTickCount.toDouble(),
+                            min: 2,
+                            max: 10,
+                            divisions: 8,
+                            onChanged: (v) => setState(
+                              () => ShapePen.axisTickCount = v.round(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
-          ),
+          ],
         ],
         if (widget.kind == ToolBubbleKind.laser) ...[
           const SizedBox(height: 8),

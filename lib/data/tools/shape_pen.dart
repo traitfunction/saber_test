@@ -28,7 +28,7 @@ enum PresetShape {
   rightTriangle('直角三角', Icons.signal_cellular_null),
   diamond('菱形', Icons.diamond_outlined),
   coordinate('坐标系', Icons.add_chart),
-  brace('左大括号', Icons.data_object);
+  brace('大括号 { }', Icons.data_object);
 
   new(this.label, this.icon);
   final String label;
@@ -55,7 +55,15 @@ class ShapePen extends Pen {
 
   static PresetShape activePreset = PresetShape.rectangle;
 
-  /// Extra strokes produced when matching a multi-stroke custom `$P` template.
+  /// Lightweight shape options (expandable drawer inside the shape bubble).
+  static var dashed = false;
+  static var angleSnap = true;
+  static var firstQuadrantAxes = false;
+  static var axisTicks = false;
+  static var axisTickCount = 5;
+
+  /// Extra strokes produced when matching multi-stroke custom templates,
+  /// dashed outlines, or axis ticks.
   static final List<Stroke> pendingExtraStrokes = [];
 
   /// Short human-readable label of the most recent smart recognition result.
@@ -81,13 +89,35 @@ class ShapePen extends Pen {
     }
   }
 
+  /// Snaps [end] relative to [start] onto multiples of 45° when within ±6°.
+  static Offset snapEndpoint(
+    Offset start,
+    Offset end, {
+    required PresetShape preset,
+    required bool enabled,
+  }) {
+    if (!enabled) return end;
+    if (preset != PresetShape.line &&
+        preset != PresetShape.arrow &&
+        preset != PresetShape.doubleArrow) {
+      return end;
+    }
+    final delta = end - start;
+    final len = delta.distance;
+    if (len < 10) return end;
+    final angle = atan2(delta.dy, delta.dx);
+    const step = pi / 4;
+    final nearest = (angle / step).round() * step;
+    if ((angle - nearest).abs() <= 6 * pi / 180) {
+      return start + Offset(cos(nearest), sin(nearest)) * len;
+    }
+    return end;
+  }
+
   Offset? _dragStart;
   Offset? _dragEnd;
   EditorPage? _dragPage;
   int _dragPageIndex = 0;
-
-  Offset? get dragStart => _dragStart;
-  Offset? get dragEnd => _dragEnd;
 
   @override
   void onDragStart(
@@ -104,9 +134,8 @@ class ShapePen extends Pen {
       super.onDragStart(position, page, pageIndex, pressure);
       return;
     }
-    // Keep Pen.currentStroke null during preset drag so the whole page is NOT
-    // re-tessellated via perfect_freehand on every 120Hz frame; ShapePreviewOverlay
-    // draws the live GPU preview directly until pen-up.
+    // Keep Pen.currentStroke null during preset drag; ShapePreviewOverlay
+    // renders the live 120fps native GPU preview directly until pen-up.
     Pen.currentStroke = null;
   }
 
@@ -126,18 +155,30 @@ class ShapePen extends Pen {
 
   @override
   Stroke? onDragEnd() {
+    pendingExtraStrokes.clear();
+    lastRecognizedLabel = null;
+
     if (activePreset != PresetShape.freeform) {
       final start = _dragStart;
-      final end = _dragEnd;
+      final rawEnd = _dragEnd;
       _dragStart = null;
       _dragEnd = null;
       Pen.currentStroke = null;
-      if (start == null || end == null || (end - start).distance < 4) {
+      if (start == null || rawEnd == null || (rawEnd - start).distance < 4) {
         return null;
       }
-      final built = _buildPresetStroke(start, end);
-      if (built == null) return null;
-      return built
+      final end = snapEndpoint(
+        start,
+        rawEnd,
+        preset: activePreset,
+        enabled: angleSnap,
+      );
+      final built = _buildPresetStrokes(start, end);
+      if (built.isEmpty) return null;
+      if (built.length > 1) {
+        pendingExtraStrokes.addAll(built.skip(1));
+      }
+      return built.first
         ..options.isComplete = true
         ..markPolygonNeedsUpdating();
     }
@@ -145,22 +186,17 @@ class ShapePen extends Pen {
     _detectShapeDebouncer?.cancel();
     _detectShapeDebouncer = null;
     _detectShape();
-    pendingExtraStrokes.clear();
-    lastRecognizedLabel = null;
 
     final rawStroke = super.onDragEnd();
     if (rawStroke == null) return null;
     assert(rawStroke.options.isComplete == true);
 
     // Hybrid A+B smart recognizer: personal `$P` custom templates first, then
-    // geometric feature recognition (line/rect/diamond/circle/oval/triangle/
-    // rightTriangle/quad), falling back to Saber's built-in $1 recognizer.
+    // geometric feature recognition, falling back to Saber's built-in $1.
     final customTemplates = SmartShapeRecognizer.decodeTemplates(
       stows.customShapeTemplatesJson.value,
     );
-    final smartPts = [
-      for (final p in rawStroke.rawPoints) Offset(p.x, p.y),
-    ];
+    final smartPts = [for (final p in rawStroke.rawPoints) Offset(p.x, p.y)];
     final smartMatch = SmartShapeRecognizer.recognize(
       [smartPts],
       customTemplates: customTemplates,
@@ -292,100 +328,152 @@ class ShapePen extends Pen {
     isComplete: true,
   );
 
-  Stroke? _buildPresetStroke(Offset start, Offset end) {
+  List<Stroke> _buildPresetStrokes(Offset start, Offset end) {
     final page = _dragPage;
-    if (page == null) return null;
+    if (page == null) return const [];
     final opts = _crispOptions();
     final rect = Rect.fromPoints(start, end);
 
-    Stroke poly(List<Offset> pts) {
-      return Stroke(
-        color: color,
-        pressureEnabled: false,
-        options: opts,
-        pageIndex: _dragPageIndex,
-        page: page,
-        toolId: toolId,
-      )..addPoints(pts);
+    Stroke poly(List<Offset> pts) => Stroke(
+      color: color,
+      pressureEnabled: false,
+      options: opts.copyWith(),
+      pageIndex: _dragPageIndex,
+      page: page,
+      toolId: toolId,
+    )..addPoints(pts);
+
+    List<Stroke> dashedPolyline(List<Offset> vertices, {bool closed = false}) {
+      final pts = closed ? [...vertices, vertices.first] : vertices;
+      final dashLen = max(8.0, options.size * 2.8);
+      final gapLen = max(6.0, options.size * 2.0);
+      final strokes = <Stroke>[];
+      for (int i = 0; i < pts.length - 1; i++) {
+        final a = pts[i];
+        final b = pts[i + 1];
+        final segLen = (b - a).distance;
+        if (segLen < 1) continue;
+        double d = 0;
+        while (d < segLen) {
+          final dEnd = min(segLen, d + dashLen);
+          final p0 = Offset.lerp(a, b, d / segLen)!;
+          final p1 = Offset.lerp(a, b, dEnd / segLen)!;
+          strokes.add(poly([p0, p1]));
+          d += dashLen + gapLen;
+        }
+      }
+      return strokes;
     }
 
     switch (activePreset) {
       case PresetShape.freeform:
-        return null;
+        return const [];
       case PresetShape.rectangle:
-        return RectangleStroke(
-          color: color,
-          pressureEnabled: false,
-          options: opts,
-          pageIndex: _dragPageIndex,
-          page: page,
-          toolId: toolId,
-          rect: rect,
-        );
+        if (dashed) {
+          return dashedPolyline(
+            [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft],
+            closed: true,
+          );
+        }
+        return [
+          RectangleStroke(
+            color: color,
+            pressureEnabled: false,
+            options: opts,
+            pageIndex: _dragPageIndex,
+            page: page,
+            toolId: toolId,
+            rect: rect,
+          ),
+        ];
       case PresetShape.circle:
-        final radius = (end - start).distance / 2;
+        final radius = max(1.0, (end - start).distance / 2);
         final center = Offset((start.dx + end.dx) / 2, (start.dy + end.dy) / 2);
-        return CircleStroke(
-          color: color,
-          pressureEnabled: false,
-          options: opts,
-          pageIndex: _dragPageIndex,
-          page: page,
-          toolId: toolId,
-          center: center,
-          radius: max(1.0, radius),
-        );
+        if (dashed) {
+          final ring = [
+            for (int i = 0; i <= 36; i++)
+              Offset(
+                center.dx + radius * cos(i / 36 * 2 * pi),
+                center.dy + radius * sin(i / 36 * 2 * pi),
+              ),
+          ];
+          return dashedPolyline(ring);
+        }
+        return [
+          CircleStroke(
+            color: color,
+            pressureEnabled: false,
+            options: opts,
+            pageIndex: _dragPageIndex,
+            page: page,
+            toolId: toolId,
+            center: center,
+            radius: radius,
+          ),
+        ];
       case PresetShape.line:
-        return poly(_sampleLine(start, end, 10));
+        if (dashed) return dashedPolyline([start, end]);
+        return [poly(_sampleLine(start, end, 10))];
       case PresetShape.arrow:
-        return poly(_arrowPoints(start, end, doubleEnded: false));
+        return _arrowStrokes(start, end, poly, dashedPolyline, doubleEnded: false);
       case PresetShape.doubleArrow:
-        return poly(_arrowPoints(start, end, doubleEnded: true));
+        return _arrowStrokes(start, end, poly, dashedPolyline, doubleEnded: true);
       case PresetShape.oval:
         final cx = rect.center.dx;
         final cy = rect.center.dy;
         final rx = max(1.0, rect.width / 2);
         final ry = max(1.0, rect.height / 2);
-        return poly([
+        final ovalPts = [
           for (int i = 0; i <= 48; i++)
             Offset(
               cx + rx * cos(i / 48 * 2 * pi),
               cy + ry * sin(i / 48 * 2 * pi),
             ),
-        ]);
+        ];
+        if (dashed) return dashedPolyline(ovalPts);
+        return [poly(ovalPts)];
       case PresetShape.triangle:
         final top = Offset(rect.center.dx, rect.top);
         final bl = rect.bottomLeft;
         final br = rect.bottomRight;
-        return poly([
-          ..._sampleLine(top, br, 8),
-          ..._sampleLine(br, bl, 8).skip(1),
-          ..._sampleLine(bl, top, 8).skip(1),
-        ]);
+        if (dashed) return dashedPolyline([top, br, bl], closed: true);
+        return [
+          poly([
+            ..._sampleLine(top, br, 8),
+            ..._sampleLine(br, bl, 8).skip(1),
+            ..._sampleLine(bl, top, 8).skip(1),
+          ]),
+        ];
       case PresetShape.rightTriangle:
-        final tl = rect.topLeft;
-        final bl = rect.bottomLeft;
-        final br = rect.bottomRight;
-        return poly([
-          ..._sampleLine(tl, bl, 8),
-          ..._sampleLine(bl, br, 8).skip(1),
-          ..._sampleLine(br, tl, 8).skip(1),
-        ]);
+        // Respect drag direction in ALL 4 quadrants (right angle stays at
+        // `(start.dx, end.dy)` so dragging left/up/down flips naturally).
+        final corner = Offset(start.dx, end.dy);
+        if (dashed) return dashedPolyline([start, corner, end], closed: true);
+        return [
+          poly([
+            ..._sampleLine(start, corner, 8),
+            ..._sampleLine(corner, end, 8).skip(1),
+            ..._sampleLine(end, start, 8).skip(1),
+          ]),
+        ];
       case PresetShape.diamond:
         final t = Offset(rect.center.dx, rect.top);
         final r = Offset(rect.right, rect.center.dy);
         final b = Offset(rect.center.dx, rect.bottom);
         final l = Offset(rect.left, rect.center.dy);
-        return poly([
-          ..._sampleLine(t, r, 6),
-          ..._sampleLine(r, b, 6).skip(1),
-          ..._sampleLine(b, l, 6).skip(1),
-          ..._sampleLine(l, t, 6).skip(1),
-        ]);
+        if (dashed) return dashedPolyline([t, r, b, l], closed: true);
+        return [
+          poly([
+            ..._sampleLine(t, r, 6),
+            ..._sampleLine(r, b, 6).skip(1),
+            ..._sampleLine(b, l, 6).skip(1),
+            ..._sampleLine(l, t, 6).skip(1),
+          ]),
+        ];
       case PresetShape.coordinate:
-        return poly(_coordinateAxesPoints(rect));
+        return _coordinateStrokes(start, end, poly);
       case PresetShape.brace:
-        return poly(_leftBracePoints(rect));
+        return [poly(_directionalBracePoints(start, end))];
     }
   }
 
@@ -393,77 +481,118 @@ class ShapePen extends Pen {
     for (int i = 0; i <= steps; i++) Offset.lerp(a, b, i / steps)!,
   ];
 
-  List<Offset> _arrowPoints(
+  List<Stroke> _arrowStrokes(
     Offset start,
-    Offset end, {
+    Offset end,
+    Stroke Function(List<Offset>) poly,
+    List<Stroke> Function(List<Offset>, {bool closed}) dashedPolyline, {
     required bool doubleEnded,
   }) {
     final delta = end - start;
     final len = delta.distance;
-    if (len < 1) return [start, end];
+    if (len < 1) return [poly([start, end])];
     final dir = delta / len;
     final headLen = (len * 0.24).clamp(10.0, 26.0);
-    final angle = 0.45;
+    const angle = 0.45;
     final wEnd1 = end - _rotate(dir, angle) * headLen;
     final wEnd2 = end - _rotate(dir, -angle) * headLen;
 
-    final pts = <Offset>[];
+    final out = <Stroke>[];
+    if (dashed) {
+      out.addAll(dashedPolyline([start, end]));
+    } else {
+      out.add(poly(_sampleLine(start, end, 10)));
+    }
+    out.add(poly([wEnd1, end, wEnd2]));
     if (doubleEnded) {
       final wStart1 = start + _rotate(dir, angle) * headLen;
       final wStart2 = start + _rotate(dir, -angle) * headLen;
-      pts
-        ..addAll(_sampleLine(wStart1, start, 3))
-        ..addAll(_sampleLine(start, wStart2, 3).skip(1))
-        ..addAll(_sampleLine(wStart2, start, 3).skip(1));
+      out.add(poly([wStart1, start, wStart2]));
     }
-    pts
-      ..addAll(_sampleLine(start, end, 10))
-      ..addAll(_sampleLine(end, wEnd1, 3).skip(1))
-      ..addAll(_sampleLine(wEnd1, end, 3).skip(1))
-      ..addAll(_sampleLine(end, wEnd2, 3).skip(1))
-      ..addAll(_sampleLine(wEnd2, end, 3).skip(1));
-    return pts;
+    return out;
   }
 
-  List<Offset> _coordinateAxesPoints(Rect rect) {
-    final yMid = rect.top + rect.height * 0.65;
-    final xMid = rect.left + rect.width * 0.22;
-    final head = (min(rect.width, rect.height) * 0.14).clamp(8.0, 16.0);
-    final xLeft = Offset(rect.left, yMid);
-    final xRight = Offset(rect.right, yMid);
-    final origin = Offset(xMid, yMid);
-    final yBottom = Offset(xMid, rect.bottom);
-    final yTop = Offset(xMid, rect.top);
+  List<Stroke> _coordinateStrokes(
+    Offset start,
+    Offset end,
+    Stroke Function(List<Offset>) poly,
+  ) {
+    final dx = end.dx - start.dx;
+    final dy = end.dy - start.dy;
+    final xSign = dx >= 0 ? 1.0 : -1.0;
+    final ySign = dy >= 0 ? 1.0 : -1.0;
+    final head = (min(dx.abs(), dy.abs()) * 0.14).clamp(8.0, 18.0);
 
-    return [
-      ..._sampleLine(xLeft, xRight, 10),
-      ..._sampleLine(xRight, xRight + Offset(-head, -head * 0.55), 2).skip(1),
-      ..._sampleLine(xRight + Offset(-head, -head * 0.55), xRight, 2).skip(1),
-      ..._sampleLine(xRight, xRight + Offset(-head, head * 0.55), 2).skip(1),
-      ..._sampleLine(xRight + Offset(-head, head * 0.55), xRight, 2).skip(1),
-      ..._sampleLine(xRight, origin, 6).skip(1),
-      ..._sampleLine(origin, yBottom, 4).skip(1),
-      ..._sampleLine(yBottom, yTop, 10).skip(1),
-      ..._sampleLine(yTop, yTop + Offset(-head * 0.55, head), 2).skip(1),
-      ..._sampleLine(yTop + Offset(-head * 0.55, head), yTop, 2).skip(1),
-      ..._sampleLine(yTop, yTop + Offset(head * 0.55, head), 2).skip(1),
+    // X arrow points toward end.dx; Y arrow points toward end.dy.
+    final origin = firstQuadrantAxes
+        ? start
+        : Offset(start.dx + dx * 0.25, start.dy + dy * 0.25);
+    final xTail = firstQuadrantAxes ? origin : Offset(start.dx, origin.dy);
+    final xTip = Offset(end.dx, origin.dy);
+    final yTail = firstQuadrantAxes ? origin : Offset(origin.dx, start.dy);
+    final yTip = Offset(origin.dx, end.dy);
+
+    final out = <Stroke>[
+      poly(_sampleLine(xTail, xTip, 10)),
+      poly([
+        xTip + Offset(-xSign * head, -head * 0.55),
+        xTip,
+        xTip + Offset(-xSign * head, head * 0.55),
+      ]),
+      poly(_sampleLine(yTail, yTip, 10)),
+      poly([
+        yTip + Offset(-head * 0.55, -ySign * head),
+        yTip,
+        yTip + Offset(head * 0.55, -ySign * head),
+      ]),
     ];
+
+    if (axisTicks) {
+      final tickHalf = max(3.5, options.size * 1.4);
+      final count = axisTickCount.clamp(2, 12);
+      final xSpan = xTip.dx - origin.dx;
+      final ySpan = yTip.dy - origin.dy;
+      for (int i = 1; i <= count; i++) {
+        final t = i / (count + 1);
+        final tx = origin.dx + xSpan * t;
+        out.add(poly([Offset(tx, origin.dy - tickHalf), Offset(tx, origin.dy + tickHalf)]));
+        final ty = origin.dy + ySpan * t;
+        out.add(poly([Offset(origin.dx - tickHalf, ty), Offset(origin.dx + tickHalf, ty)]));
+      }
+      if (!firstQuadrantAxes) {
+        final negCount = max(1, count ~/ 3);
+        for (int i = 1; i <= negCount; i++) {
+          final t = i / (negCount + 1);
+          final ntx = origin.dx + (xTail.dx - origin.dx) * t;
+          out.add(poly([Offset(ntx, origin.dy - tickHalf), Offset(ntx, origin.dy + tickHalf)]));
+          final nty = origin.dy + (yTail.dy - origin.dy) * t;
+          out.add(poly([Offset(origin.dx - tickHalf, nty), Offset(origin.dx + tickHalf, nty)]));
+        }
+      }
+    }
+    return out;
   }
 
-  List<Offset> _leftBracePoints(Rect rect) {
-    final midX = rect.center.dx;
-    final midY = rect.center.dy;
-    final r = (rect.height * 0.1).clamp(4.0, 18.0);
+  /// Draws `{` when dragging left-to-right, and mirrors to `}` when dragging
+  /// right-to-left.
+  List<Offset> _directionalBracePoints(Offset start, Offset end) {
+    final top = min(start.dy, end.dy);
+    final bottom = max(start.dy, end.dy);
+    final h = bottom - top;
+    final midY = (top + bottom) / 2;
+    final midX = (start.dx + end.dx) / 2;
+    final r = (h * 0.1).clamp(4.0, 18.0);
+    final openSign = end.dx >= start.dx ? 1.0 : -1.0;
     return [
-      Offset(rect.right, rect.top),
-      Offset(midX + r * 0.2, rect.top),
-      Offset(midX, rect.top + r),
+      Offset(end.dx, top),
+      Offset(midX + openSign * r * 0.2, top),
+      Offset(midX, top + r),
       Offset(midX, midY - r),
-      Offset(rect.left, midY),
+      Offset(start.dx, midY),
       Offset(midX, midY + r),
-      Offset(midX, rect.bottom - r),
-      Offset(midX + r * 0.2, rect.bottom),
-      Offset(rect.right, rect.bottom),
+      Offset(midX, bottom - r),
+      Offset(midX + openSign * r * 0.2, bottom),
+      Offset(end.dx, bottom),
     ];
   }
 

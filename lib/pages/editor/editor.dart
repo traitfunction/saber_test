@@ -892,6 +892,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         enabled: stows.eraserSpeedScaling.value,
       );
       _updateEraserCursor(details.focalPoint, dynamicSize);
+      bool changedAny = false;
       if (stows.eraserPartialMode.value) {
         final res = eraser.splitStrokesPartially(
           position,
@@ -903,18 +904,25 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             page.strokes.remove(s);
           }
           page.strokes.addAll(res.added);
+          changedAny = true;
         }
       } else {
-        for (final stroke in eraser.checkForOverlappingStrokes(
+        final hits = eraser.checkForOverlappingStrokes(
           position,
           page.strokes,
           overrideSize: dynamicSize,
-        )) {
-          page.strokes.remove(stroke);
+        );
+        if (hits.isNotEmpty) {
+          for (final stroke in hits) {
+            page.strokes.remove(stroke);
+          }
+          changedAny = true;
         }
       }
-      page.redrawStrokes();
-      removeExcessPages();
+      if (changedAny) {
+        page.redrawStrokes();
+        removeExcessPages();
+      }
     } else if (currentTool is Select) {
       final select = currentTool as Select;
       if (select.doneSelecting) {

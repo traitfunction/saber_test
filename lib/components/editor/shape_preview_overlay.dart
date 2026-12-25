@@ -6,10 +6,8 @@ import 'package:saber/data/tools/shape_pen.dart';
 
 /// Ultra-lightweight 120fps GPU overlay for preset shapes while dragging.
 ///
-/// Draws directly with native [Canvas.drawLine] / [Canvas.drawRect] /
-/// [Canvas.drawCircle] / [Canvas.drawOval] / [Canvas.drawPath] (`stroke` mode)
-/// instead of re-tessellating `perfect_freehand` outlines and repainting the
-/// entire page on every pointer move.
+/// Mirrors [ShapePen]'s exact 4-direction geometry, angle snapping, dashed line
+/// style, and coordinate-axis options (`firstQuadrantAxes` / `axisTicks`).
 class ShapePreviewOverlay extends StatelessWidget {
   const new({
     super.key,
@@ -60,7 +58,12 @@ class _ShapePreviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final start = preview.start;
-    final end = preview.end;
+    final end = ShapePen.snapEndpoint(
+      start,
+      preview.end,
+      preset: preview.preset,
+      enabled: ShapePen.angleSnap,
+    );
     final rect = Rect.fromPoints(start, end);
     final paint = Paint()
       ..color = preview.color
@@ -69,55 +72,118 @@ class _ShapePreviewPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
+    final dashed = ShapePen.dashed;
+
+    void drawSeg(Offset a, Offset b) {
+      if (!dashed) {
+        canvas.drawLine(a, b, paint);
+        return;
+      }
+      final len = (b - a).distance;
+      if (len < 1) return;
+      final dashLen = max(8.0, paint.strokeWidth * 2.8);
+      final gapLen = max(6.0, paint.strokeWidth * 2.0);
+      double d = 0;
+      while (d < len) {
+        final dEnd = min(len, d + dashLen);
+        canvas.drawLine(
+          Offset.lerp(a, b, d / len)!,
+          Offset.lerp(a, b, dEnd / len)!,
+          paint,
+        );
+        d += dashLen + gapLen;
+      }
+    }
+
+    void drawPoly(List<Offset> pts, {bool closed = false}) {
+      if (!dashed) {
+        final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+        for (int i = 1; i < pts.length; i++) {
+          path.lineTo(pts[i].dx, pts[i].dy);
+        }
+        if (closed) path.close();
+        canvas.drawPath(path, paint);
+        return;
+      }
+      for (int i = 0; i < pts.length - 1; i++) {
+        drawSeg(pts[i], pts[i + 1]);
+      }
+      if (closed && pts.length >= 2) {
+        drawSeg(pts.last, pts.first);
+      }
+    }
+
     switch (preview.preset) {
       case PresetShape.freeform:
         return;
       case PresetShape.line:
-        canvas.drawLine(start, end, paint);
+        drawSeg(start, end);
       case PresetShape.arrow:
-        _drawArrow(canvas, start, end, paint, doubleEnded: false);
+        _drawArrow(canvas, start, end, paint, drawSeg, doubleEnded: false);
       case PresetShape.doubleArrow:
-        _drawArrow(canvas, start, end, paint, doubleEnded: true);
+        _drawArrow(canvas, start, end, paint, drawSeg, doubleEnded: true);
       case PresetShape.rectangle:
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            rect,
-            Radius.circular(paint.strokeWidth / 4),
-          ),
-          paint,
-        );
+        if (dashed) {
+          drawPoly(
+            [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft],
+            closed: true,
+          );
+        } else {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              rect,
+              Radius.circular(paint.strokeWidth / 4),
+            ),
+            paint,
+          );
+        }
       case PresetShape.circle:
-        final radius = (end - start).distance / 2;
+        final radius = max(1.0, (end - start).distance / 2);
         final center = Offset((start.dx + end.dx) / 2, (start.dy + end.dy) / 2);
-        canvas.drawCircle(center, max(1.0, radius), paint);
+        if (dashed) {
+          drawPoly([
+            for (int i = 0; i <= 36; i++)
+              Offset(
+                center.dx + radius * cos(i / 36 * 2 * pi),
+                center.dy + radius * sin(i / 36 * 2 * pi),
+              ),
+          ]);
+        } else {
+          canvas.drawCircle(center, radius, paint);
+        }
       case PresetShape.oval:
-        canvas.drawOval(rect, paint);
+        if (dashed) {
+          final rx = max(1.0, rect.width / 2);
+          final ry = max(1.0, rect.height / 2);
+          drawPoly([
+            for (int i = 0; i <= 48; i++)
+              Offset(
+                rect.center.dx + rx * cos(i / 48 * 2 * pi),
+                rect.center.dy + ry * sin(i / 48 * 2 * pi),
+              ),
+          ]);
+        } else {
+          canvas.drawOval(rect, paint);
+        }
       case PresetShape.triangle:
-        final path = Path()
-          ..moveTo(rect.center.dx, rect.top)
-          ..lineTo(rect.right, rect.bottom)
-          ..lineTo(rect.left, rect.bottom)
-          ..close();
-        canvas.drawPath(path, paint);
+        drawPoly(
+          [Offset(rect.center.dx, rect.top), rect.bottomRight, rect.bottomLeft],
+          closed: true,
+        );
       case PresetShape.rightTriangle:
-        final path = Path()
-          ..moveTo(rect.left, rect.top)
-          ..lineTo(rect.left, rect.bottom)
-          ..lineTo(rect.right, rect.bottom)
-          ..close();
-        canvas.drawPath(path, paint);
+        final corner = Offset(start.dx, end.dy);
+        drawPoly([start, corner, end], closed: true);
       case PresetShape.diamond:
-        final path = Path()
-          ..moveTo(rect.center.dx, rect.top)
-          ..lineTo(rect.right, rect.center.dy)
-          ..lineTo(rect.center.dx, rect.bottom)
-          ..lineTo(rect.left, rect.center.dy)
-          ..close();
-        canvas.drawPath(path, paint);
+        drawPoly([
+          Offset(rect.center.dx, rect.top),
+          Offset(rect.right, rect.center.dy),
+          Offset(rect.center.dx, rect.bottom),
+          Offset(rect.left, rect.center.dy),
+        ], closed: true);
       case PresetShape.coordinate:
-        _drawCoordinate(canvas, rect, paint);
+        _drawCoordinate(canvas, start, end, paint);
       case PresetShape.brace:
-        _drawLeftBrace(canvas, rect, paint);
+        _drawBrace(canvas, start, end, paint);
     }
   }
 
@@ -125,12 +191,13 @@ class _ShapePreviewPainter extends CustomPainter {
     Canvas canvas,
     Offset start,
     Offset end,
-    Paint paint, {
+    Paint paint,
+    void Function(Offset, Offset) drawSeg, {
     required bool doubleEnded,
   }) {
     final delta = end - start;
     final len = delta.distance;
-    canvas.drawLine(start, end, paint);
+    drawSeg(start, end);
     if (len < 4) return;
     final dir = delta / len;
     final head = (len * 0.24).clamp(10.0, 28.0);
@@ -147,37 +214,92 @@ class _ShapePreviewPainter extends CustomPainter {
     }
   }
 
-  void _drawCoordinate(Canvas canvas, Rect rect, Paint paint) {
-    final yMid = rect.top + rect.height * 0.65;
-    final xMid = rect.left + rect.width * 0.22;
-    final head = (min(rect.width, rect.height) * 0.14).clamp(8.0, 18.0);
-    final xLeft = Offset(rect.left, yMid);
-    final xRight = Offset(rect.right, yMid);
-    final yBottom = Offset(xMid, rect.bottom);
-    final yTop = Offset(xMid, rect.top);
+  void _drawCoordinate(Canvas canvas, Offset start, Offset end, Paint paint) {
+    final dx = end.dx - start.dx;
+    final dy = end.dy - start.dy;
+    final xSign = dx >= 0 ? 1.0 : -1.0;
+    final ySign = dy >= 0 ? 1.0 : -1.0;
+    final head = (min(dx.abs(), dy.abs()) * 0.14).clamp(8.0, 18.0);
+
+    final origin = ShapePen.firstQuadrantAxes
+        ? start
+        : Offset(start.dx + dx * 0.25, start.dy + dy * 0.25);
+    final xTail = ShapePen.firstQuadrantAxes
+        ? origin
+        : Offset(start.dx, origin.dy);
+    final xTip = Offset(end.dx, origin.dy);
+    final yTail = ShapePen.firstQuadrantAxes
+        ? origin
+        : Offset(origin.dx, start.dy);
+    final yTip = Offset(origin.dx, end.dy);
+
     canvas
-      ..drawLine(xLeft, xRight, paint)
-      ..drawLine(xRight, xRight + Offset(-head, -head * 0.55), paint)
-      ..drawLine(xRight, xRight + Offset(-head, head * 0.55), paint)
-      ..drawLine(yBottom, yTop, paint)
-      ..drawLine(yTop, yTop + Offset(-head * 0.55, head), paint)
-      ..drawLine(yTop, yTop + Offset(head * 0.55, head), paint);
+      ..drawLine(xTail, xTip, paint)
+      ..drawLine(xTip, xTip + Offset(-xSign * head, -head * 0.55), paint)
+      ..drawLine(xTip, xTip + Offset(-xSign * head, head * 0.55), paint)
+      ..drawLine(yTail, yTip, paint)
+      ..drawLine(yTip, yTip + Offset(-head * 0.55, -ySign * head), paint)
+      ..drawLine(yTip, yTip + Offset(head * 0.55, -ySign * head), paint);
+
+    if (ShapePen.axisTicks) {
+      final tickHalf = max(3.5, paint.strokeWidth * 1.4);
+      final count = ShapePen.axisTickCount.clamp(2, 12);
+      final xSpan = xTip.dx - origin.dx;
+      final ySpan = yTip.dy - origin.dy;
+      for (int i = 1; i <= count; i++) {
+        final t = i / (count + 1);
+        final tx = origin.dx + xSpan * t;
+        canvas.drawLine(
+          Offset(tx, origin.dy - tickHalf),
+          Offset(tx, origin.dy + tickHalf),
+          paint,
+        );
+        final ty = origin.dy + ySpan * t;
+        canvas.drawLine(
+          Offset(origin.dx - tickHalf, ty),
+          Offset(origin.dx + tickHalf, ty),
+          paint,
+        );
+      }
+      if (!ShapePen.firstQuadrantAxes) {
+        final negCount = max(1, count ~/ 3);
+        for (int i = 1; i <= negCount; i++) {
+          final t = i / (negCount + 1);
+          final ntx = origin.dx + (xTail.dx - origin.dx) * t;
+          canvas.drawLine(
+            Offset(ntx, origin.dy - tickHalf),
+            Offset(ntx, origin.dy + tickHalf),
+            paint,
+          );
+          final nty = origin.dy + (yTail.dy - origin.dy) * t;
+          canvas.drawLine(
+            Offset(origin.dx - tickHalf, nty),
+            Offset(origin.dx + tickHalf, nty),
+            paint,
+          );
+        }
+      }
+    }
   }
 
-  void _drawLeftBrace(Canvas canvas, Rect rect, Paint paint) {
-    final midX = rect.center.dx;
-    final midY = rect.center.dy;
-    final r = (rect.height * 0.1).clamp(4.0, 18.0);
+  void _drawBrace(Canvas canvas, Offset start, Offset end, Paint paint) {
+    final top = min(start.dy, end.dy);
+    final bottom = max(start.dy, end.dy);
+    final h = bottom - top;
+    final midY = (top + bottom) / 2;
+    final midX = (start.dx + end.dx) / 2;
+    final r = (h * 0.1).clamp(4.0, 18.0);
+    final openSign = end.dx >= start.dx ? 1.0 : -1.0;
     final path = Path()
-      ..moveTo(rect.right, rect.top)
-      ..lineTo(midX + r * 0.2, rect.top)
-      ..lineTo(midX, rect.top + r)
+      ..moveTo(end.dx, top)
+      ..lineTo(midX + openSign * r * 0.2, top)
+      ..lineTo(midX, top + r)
       ..lineTo(midX, midY - r)
-      ..lineTo(rect.left, midY)
+      ..lineTo(start.dx, midY)
       ..lineTo(midX, midY + r)
-      ..lineTo(midX, rect.bottom - r)
-      ..lineTo(midX + r * 0.2, rect.bottom)
-      ..lineTo(rect.right, rect.bottom);
+      ..lineTo(midX, bottom - r)
+      ..lineTo(midX + openSign * r * 0.2, bottom)
+      ..lineTo(end.dx, bottom);
     canvas.drawPath(path, paint);
   }
 

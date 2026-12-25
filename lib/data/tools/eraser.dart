@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:perfect_freehand/perfect_freehand.dart';
@@ -210,8 +211,54 @@ class Eraser extends Tool {
     Stroke stroke,
     double sqrSize,
   ) {
+    final radius = sqrt(sqrSize);
+
+    // O(1) analytical hit-test for geometric CircleStroke & RectangleStroke
+    // (avoids allocating polygons and catches edges accurately even on large shapes).
+    if (stroke is CircleStroke) {
+      final hitTol = radius + stroke.options.size * 0.5;
+      final distToCenter = (eraserPos - stroke.center).distance;
+      return (distToCenter - stroke.radius).abs() <= hitTol;
+    }
+    if (stroke is RectangleStroke) {
+      final r = stroke.rect;
+      final hitTol = radius + stroke.options.size * 0.5;
+      final hitTolSq = hitTol * hitTol;
+      // Fast AABB reject.
+      if (eraserPos.dx < r.left - hitTol ||
+          eraserPos.dx > r.right + hitTol ||
+          eraserPos.dy < r.top - hitTol ||
+          eraserPos.dy > r.bottom + hitTol) {
+        return false;
+      }
+      return sqrDistanceToSegment(eraserPos, r.topLeft, r.topRight) <= hitTolSq ||
+          sqrDistanceToSegment(eraserPos, r.topRight, r.bottomRight) <= hitTolSq ||
+          sqrDistanceToSegment(eraserPos, r.bottomRight, r.bottomLeft) <= hitTolSq ||
+          sqrDistanceToSegment(eraserPos, r.bottomLeft, r.topLeft) <= hitTolSq;
+    }
+
     if (stroke.length <= 3) {
       if (stroke.lowQualityPath.contains(eraserPos)) return true;
+    }
+
+    // Fast centerline segment test for normal/shape polyline strokes (avoids
+    // calling perfect_freehand `lowQualityPolygon` during sweeping erase).
+    final pts = stroke.rawPoints;
+    if (pts.length >= 2) {
+      final hitTolSq = square(radius + stroke.options.size * 0.45);
+      final step = pts.length > 180 ? 2 : 1;
+      for (int i = 0; i < pts.length - 1; i += step) {
+        final next = min(pts.length - 1, i + step);
+        if (sqrDistanceToSegment(
+              eraserPos,
+              Offset(pts[i].dx, pts[i].dy),
+              Offset(pts[next].dx, pts[next].dy),
+            ) <=
+            hitTolSq) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /// skip checking every few vertices for performance
