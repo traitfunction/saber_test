@@ -58,6 +58,7 @@ jobs:
             lib/components/editor/outline_sheet.dart \
             lib/components/editor/pdf_link_notification.dart \
             lib/components/editor/region_capture_overlay.dart \
+            lib/components/editor/shape_preview_overlay.dart \
             lib/components/editor/toast_bubble.dart \
             lib/data/prefs.dart \
             lib/data/editor/editor_core_info.dart \

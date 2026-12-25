@@ -31,6 +31,7 @@ import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/editor/region_capture_overlay.dart';
+import 'package:saber/components/editor/shape_preview_overlay.dart';
 import 'package:saber/components/editor/toast_bubble.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
@@ -154,6 +155,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   DateTime? _lastEraserEventAt;
   double _smoothedEraserSpeed = 0;
   final _eraserCursor = ValueNotifier<EraserCursorState?>(null);
+  final _shapePreview = ValueNotifier<ShapeScreenPreview?>(null);
+  Offset? _shapeDragStartGlobal;
   Timer? _hoverIdleTimer;
   final _bodyStackKey = GlobalKey();
 
@@ -776,6 +779,23 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         dragPageIndex!,
         currentPressure,
       );
+      if (currentTool is ShapePen && ShapePen.activePreset != PresetShape.freeform) {
+        final stackBox =
+            _bodyStackKey.currentContext?.findRenderObject() as RenderBox?;
+        final localStart = stackBox?.globalToLocal(details.focalPoint);
+        _shapeDragStartGlobal = details.focalPoint;
+        if (localStart != null) {
+          final sp = currentTool as ShapePen;
+          _shapePreview.value = ShapeScreenPreview(
+            preset: ShapePen.activePreset,
+            start: localStart,
+            end: localStart,
+            color: sp.color,
+            strokeWidth:
+                sp.options.size * _transformationController.value.approxScale,
+          );
+        }
+      }
     } else if (currentTool is Eraser) {
       _lastEraserEventAt = DateTime.now();
       _smoothedEraserSpeed = 0;
@@ -834,7 +854,25 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
     if (currentTool is Pen) {
       (currentTool as Pen).onDragUpdate(position, currentPressure);
-      page.redrawStrokes();
+      if (currentTool is ShapePen &&
+          ShapePen.activePreset != PresetShape.freeform) {
+        final stackBox =
+            _bodyStackKey.currentContext?.findRenderObject() as RenderBox?;
+        final gStart = _shapeDragStartGlobal;
+        if (stackBox != null && gStart != null) {
+          final sp = currentTool as ShapePen;
+          _shapePreview.value = ShapeScreenPreview(
+            preset: ShapePen.activePreset,
+            start: stackBox.globalToLocal(gStart),
+            end: stackBox.globalToLocal(details.focalPoint),
+            color: sp.color,
+            strokeWidth:
+                sp.options.size * _transformationController.value.approxScale,
+          );
+        }
+      } else {
+        page.redrawStrokes();
+      }
     } else if (currentTool is Eraser) {
       final eraser = currentTool as Eraser;
       final now = DateTime.now();
@@ -1016,6 +1054,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     bool shouldSave = true;
     setState(() {
       if (currentTool is Pen) {
+        _shapePreview.value = null;
+        _shapeDragStartGlobal = null;
         final newStroke = (currentTool as Pen).onDragEnd();
         if (newStroke == null) return;
         if (newStroke.isEmpty) return;
@@ -2618,6 +2658,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           children: [
             body,
             EraserCursorOverlay(cursorListenable: _eraserCursor),
+            ShapePreviewOverlay(previewListenable: _shapePreview),
             if (_isCapturingRegion)
               RegionCaptureOverlay(
                 onCapture: _handleRegionCapture,
@@ -3490,6 +3531,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     _jumpBackHideTimer?.cancel();
     _hoverIdleTimer?.cancel();
     _eraserCursor.dispose();
+    _shapePreview.dispose();
 
     _removeKeybindings();
 

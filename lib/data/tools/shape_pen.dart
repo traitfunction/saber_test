@@ -79,6 +79,9 @@ class ShapePen extends Pen {
   EditorPage? _dragPage;
   int _dragPageIndex = 0;
 
+  Offset? get dragStart => _dragStart;
+  Offset? get dragEnd => _dragEnd;
+
   @override
   void onDragStart(
     Offset position,
@@ -94,7 +97,10 @@ class ShapePen extends Pen {
       super.onDragStart(position, page, pageIndex, pressure);
       return;
     }
-    Pen.currentStroke = _buildPresetStroke(position, position);
+    // Keep Pen.currentStroke null during preset drag so the whole page is NOT
+    // re-tessellated via perfect_freehand on every 120Hz frame; ShapePreviewOverlay
+    // draws the live GPU preview directly until pen-up.
+    Pen.currentStroke = null;
   }
 
   @override
@@ -109,9 +115,6 @@ class ShapePen extends Pen {
       return;
     }
     _dragEnd = position;
-    final start = _dragStart;
-    if (start == null || _dragPage == null) return;
-    Pen.currentStroke = _buildPresetStroke(start, position);
   }
 
   @override
@@ -121,12 +124,11 @@ class ShapePen extends Pen {
       final end = _dragEnd;
       _dragStart = null;
       _dragEnd = null;
-      final current = Pen.currentStroke;
       Pen.currentStroke = null;
       if (start == null || end == null || (end - start).distance < 4) {
         return null;
       }
-      final built = _buildPresetStroke(start, end) ?? current;
+      final built = _buildPresetStroke(start, end);
       if (built == null) return null;
       return built
         ..options.isComplete = true
