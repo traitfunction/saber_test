@@ -862,7 +862,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         dragPageIndex!,
         currentPressure,
       );
-      if (currentTool is ShapePen && ShapePen.activePreset != PresetShape.freeform) {
+      if (currentTool is ShapePen &&
+          (ShapePen.activeCustomTemplate != null ||
+              ShapePen.activePreset != PresetShape.freeform)) {
         final stackBox =
             _bodyStackKey.currentContext?.findRenderObject() as RenderBox?;
         final localStart = stackBox?.globalToLocal(details.focalPoint);
@@ -871,6 +873,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           final sp = currentTool as ShapePen;
           _shapePreview.value = ShapeScreenPreview(
             preset: ShapePen.activePreset,
+            customTemplate: ShapePen.activeCustomTemplate,
             start: localStart,
             end: localStart,
             color: sp.color,
@@ -938,7 +941,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     if (currentTool is Pen) {
       (currentTool as Pen).onDragUpdate(position, currentPressure);
       if (currentTool is ShapePen &&
-          ShapePen.activePreset != PresetShape.freeform) {
+          (ShapePen.activeCustomTemplate != null ||
+              ShapePen.activePreset != PresetShape.freeform)) {
         final stackBox =
             _bodyStackKey.currentContext?.findRenderObject() as RenderBox?;
         final gStart = _shapeDragStartGlobal;
@@ -946,6 +950,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           final sp = currentTool as ShapePen;
           _shapePreview.value = ShapeScreenPreview(
             preset: ShapePen.activePreset,
+            customTemplate: ShapePen.activeCustomTemplate,
             start: stackBox.globalToLocal(gStart),
             end: stackBox.globalToLocal(details.focalPoint),
             color: sp.color,

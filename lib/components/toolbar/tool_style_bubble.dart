@@ -13,6 +13,7 @@ import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/shape_pen.dart';
+import 'package:saber/data/tools/smart_shape_recognizer.dart';
 
 enum ToolBubbleKind { pen, pencil, highlighter, laser, shape }
 
@@ -681,14 +682,30 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       case ToolBubbleKind.laser:
         return const [];
       case ToolBubbleKind.shape:
+        final customShapes = SmartShapeRecognizer.decodeTemplates(
+          stows.customShapeTemplatesJson.value,
+        );
         return [
           for (final shape in PresetShape.values)
             _StylePreset(
               label: shape.label,
               icon: shape.icon,
-              isSelected: () => ShapePen.activePreset == shape,
+              isSelected: () =>
+                  ShapePen.activeCustomTemplate == null &&
+                  ShapePen.activePreset == shape,
               apply: () {
+                ShapePen.activeCustomTemplate = null;
                 ShapePen.activePreset = shape;
+                widget.onPenChanged(ShapePen.currentShapePen);
+              },
+            ),
+          for (final tpl in customShapes)
+            _StylePreset(
+              label: tpl.name,
+              icon: Icons.star_border_rounded,
+              isSelected: () => ShapePen.activeCustomTemplate?.id == tpl.id,
+              apply: () {
+                ShapePen.activeCustomTemplate = tpl;
                 widget.onPenChanged(ShapePen.currentShapePen);
               },
             ),
@@ -802,6 +819,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       context: context,
       builder: (_) => const CustomShapeTemplateDialog(),
     );
+    if (mounted) {
+      setState(() {});
+      widget.onUiUpdated();
+    }
   }
 
   Future<void> _openCustomColorPicker() async {
@@ -973,7 +994,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (ShapePen.activePreset != PresetShape.freeform) ...[
+              if (ShapePen.activeCustomTemplate == null &&
+                  ShapePen.activePreset != PresetShape.freeform) ...[
                 ChoiceChip(
                   label: const Text('实线'),
                   visualDensity: VisualDensity.compact,
@@ -989,17 +1011,19 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
                   onSelected: (_) => setState(() => ShapePen.dashed = true),
                 ),
               ],
-              if (ShapePen.activePreset == PresetShape.line ||
-                  ShapePen.activePreset == PresetShape.arrow ||
-                  ShapePen.activePreset == PresetShape.doubleArrow)
+              if (ShapePen.activeCustomTemplate == null &&
+                  (ShapePen.activePreset == PresetShape.line ||
+                      ShapePen.activePreset == PresetShape.arrow ||
+                      ShapePen.activePreset == PresetShape.doubleArrow))
                 FilterChip(
                   label: const Text('角度吸附'),
                   visualDensity: VisualDensity.compact,
                   selected: ShapePen.angleSnap,
                   onSelected: (v) => setState(() => ShapePen.angleSnap = v),
                 ),
-              if (ShapePen.activePreset == PresetShape.circle ||
-                  ShapePen.activePreset == PresetShape.oval)
+              if (ShapePen.activeCustomTemplate == null &&
+                  (ShapePen.activePreset == PresetShape.circle ||
+                      ShapePen.activePreset == PresetShape.oval))
                 FilterChip(
                   label: const Text('中心十字'),
                   visualDensity: VisualDensity.compact,
@@ -1007,19 +1031,19 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
                   onSelected: (v) =>
                       setState(() => ShapePen.shapeCenterGuide = v),
                 ),
-              if (ShapePen.activePreset == PresetShape.freeform)
-                OutlinedButton.icon(
-                  onPressed: _openCustomShapeLibrary,
-                  icon: const Icon(Icons.draw_outlined, size: 15),
-                  label: const Text('我的形状库'),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
+              OutlinedButton.icon(
+                onPressed: _openCustomShapeLibrary,
+                icon: const Icon(Icons.draw_outlined, size: 15),
+                label: const Text('管理形状库'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
                 ),
+              ),
             ],
           ),
-          if (ShapePen.activePreset == PresetShape.arrow ||
-              ShapePen.activePreset == PresetShape.doubleArrow) ...[
+          if (ShapePen.activeCustomTemplate == null &&
+              (ShapePen.activePreset == PresetShape.arrow ||
+                  ShapePen.activePreset == PresetShape.doubleArrow)) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -1040,7 +1064,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
               ],
             ),
           ],
-          if (ShapePen.activePreset == PresetShape.rectangle) ...[
+          if (ShapePen.activeCustomTemplate == null &&
+              ShapePen.activePreset == PresetShape.rectangle) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -1061,7 +1086,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
               ],
             ),
           ],
-          if (ShapePen.activePreset == PresetShape.freeform) ...[
+          if (ShapePen.activeCustomTemplate == null &&
+              ShapePen.activePreset == PresetShape.freeform) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -1082,7 +1108,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
               ],
             ),
           ],
-          if (ShapePen.activePreset == PresetShape.coordinate) ...[
+          if (ShapePen.activeCustomTemplate == null &&
+              ShapePen.activePreset == PresetShape.coordinate) ...[
             const SizedBox(height: 6),
             TextButton.icon(
               onPressed: () => setState(

@@ -55,6 +55,11 @@ class ShapePen extends Pen {
 
   static PresetShape activePreset = PresetShape.rectangle;
 
+  /// When non-null, dragging directly stamps this imported/custom shape
+  /// template as a fixed preset (just like arrow/rectangle/circle) instead of
+  /// requiring freeform recognition.
+  static CustomShapeTemplate? activeCustomTemplate;
+
   /// Context-sensitive shape parameters (shown only for relevant shapes).
   static var dashed = false;
   static var angleSnap = true;
@@ -135,18 +140,18 @@ class ShapePen extends Pen {
     _dragEnd = position;
     _dragPage = page;
     _dragPageIndex = pageIndex;
-    if (activePreset == PresetShape.freeform) {
+    if (activeCustomTemplate == null && activePreset == PresetShape.freeform) {
       super.onDragStart(position, page, pageIndex, pressure);
       return;
     }
-    // Keep Pen.currentStroke null during preset drag; ShapePreviewOverlay
+    // Keep Pen.currentStroke null during preset/template drag; ShapePreviewOverlay
     // renders the live 120fps native GPU preview directly until pen-up.
     Pen.currentStroke = null;
   }
 
   @override
   void onDragUpdate(Offset position, double? pressure) {
-    if (activePreset == PresetShape.freeform) {
+    if (activeCustomTemplate == null && activePreset == PresetShape.freeform) {
       super.onDragUpdate(position, pressure);
       final isPreviewEnabled = debounceDuration < const Duration(hours: 1);
       final isTimerActive = _detectShapeDebouncer?.isActive ?? false;
@@ -162,6 +167,26 @@ class ShapePen extends Pen {
   Stroke? onDragEnd() {
     pendingExtraStrokes.clear();
     lastRecognizedLabel = null;
+
+    if (activeCustomTemplate != null) {
+      final tpl = activeCustomTemplate!;
+      final start = _dragStart;
+      final rawEnd = _dragEnd;
+      _dragStart = null;
+      _dragEnd = null;
+      Pen.currentStroke = null;
+      if (start == null || rawEnd == null || (rawEnd - start).distance < 6) {
+        return null;
+      }
+      final built = _buildCustomTemplateStrokes(tpl, start, rawEnd);
+      if (built.isEmpty) return null;
+      if (built.length > 1) {
+        pendingExtraStrokes.addAll(built.skip(1));
+      }
+      return built.first
+        ..options.isComplete = true
+        ..markPolygonNeedsUpdating();
+    }
 
     if (activePreset != PresetShape.freeform) {
       final start = _dragStart;
@@ -338,6 +363,78 @@ class ShapePen extends Pen {
     simulatePressure: false,
     isComplete: true,
   );
+
+  /// Builds aspect-preserved crisp vector strokes from a custom template
+  /// fitted inside the box from [start] to [end].
+  List<Stroke> _buildCustomTemplateStrokes(
+    CustomShapeTemplate tpl,
+    Offset start,
+    Offset end,
+  ) {
+    final page = _dragPage;
+    if (page == null) return const [];
+    final rect = Rect.fromPoints(start, end);
+    final fitted = fitTemplateStrokesToRect(tpl, rect);
+    if (fitted.isEmpty) return const [];
+    final opts = _crispOptions();
+    return [
+      for (final pts in fitted)
+        Stroke(
+          color: color,
+          pressureEnabled: false,
+          options: opts.copyWith(),
+          pageIndex: _dragPageIndex,
+          page: page,
+          toolId: toolId,
+        )..addPoints(pts),
+    ];
+  }
+
+  /// Fits [tpl]'s canonical strokes into [rect] preserving aspect ratio and
+  /// densifying straight segments so sharp corners render cleanly.
+  static List<List<Offset>> fitTemplateStrokesToRect(
+    CustomShapeTemplate tpl,
+    Rect rect,
+  ) {
+    if (tpl.canonicalStrokes.isEmpty) return const [];
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    for (final s in tpl.canonicalStrokes) {
+      for (final p in s) {
+        if (p.dx < minX) minX = p.dx;
+        if (p.dy < minY) minY = p.dy;
+        if (p.dx > maxX) maxX = p.dx;
+        if (p.dy > maxY) maxY = p.dy;
+      }
+    }
+    final tw = max(1e-4, maxX - minX);
+    final th = max(1e-4, maxY - minY);
+    final scale = min(max(1.0, rect.width) / tw, max(1.0, rect.height) / th);
+    final drawW = tw * scale;
+    final drawH = th * scale;
+    final ox = rect.center.dx - drawW / 2;
+    final oy = rect.center.dy - drawH / 2;
+
+    final out = <List<Offset>>[];
+    for (final s in tpl.canonicalStrokes) {
+      if (s.length < 2) continue;
+      final scaled = [
+        for (final p in s)
+          Offset(ox + ((p.dx - minX) / tw) * drawW, oy + ((p.dy - minY) / th) * drawH),
+      ];
+      final dense = <Offset>[scaled.first];
+      for (int i = 0; i < scaled.length - 1; i++) {
+        final a = scaled[i];
+        final b = scaled[i + 1];
+        final steps = ((b - a).distance / 12.0).ceil().clamp(1, 10);
+        for (int k = 1; k <= steps; k++) {
+          dense.add(Offset.lerp(a, b, k / steps)!);
+        }
+      }
+      out.add(dense);
+    }
+    return out;
+  }
 
   List<Stroke> _buildPresetStrokes(Offset start, Offset end) {
     final page = _dragPage;

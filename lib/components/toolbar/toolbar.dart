@@ -484,7 +484,7 @@ class _ToolbarState extends State<Toolbar> {
       ),
       'shape': _ringToolButton(
         buttonKey: _shapeButtonKey,
-        tooltip: '形状画笔（${ShapePen.activePreset.label}，再点或长按换形状/颜色）',
+        tooltip: '形状画笔（${ShapePen.activeCustomTemplate?.name ?? ShapePen.activePreset.label}，再点或长按换形状/颜色）',
         selected: isShapeSelected,
         enabled: !widget.readOnly,
         ringColor: ShapePen.currentShapePen.color,

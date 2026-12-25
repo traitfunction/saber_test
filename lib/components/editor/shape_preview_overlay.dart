@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/data/tools/shape_pen.dart';
+import 'package:saber/data/tools/smart_shape_recognizer.dart';
 
 /// Ultra-lightweight 120fps GPU overlay for preset shapes while dragging.
 ///
@@ -41,6 +42,7 @@ class ShapeScreenPreview {
     required this.end,
     required this.color,
     required this.strokeWidth,
+    this.customTemplate,
   });
 
   final PresetShape preset;
@@ -48,6 +50,7 @@ class ShapeScreenPreview {
   final Offset end;
   final Color color;
   final double strokeWidth;
+  final CustomShapeTemplate? customTemplate;
 }
 
 class _ShapePreviewPainter extends CustomPainter {
@@ -73,6 +76,22 @@ class _ShapePreviewPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
 
     final dashed = ShapePen.dashed;
+
+    if (preview.customTemplate != null) {
+      final fitted = ShapePen.fitTemplateStrokesToRect(
+        preview.customTemplate!,
+        rect,
+      );
+      for (final pts in fitted) {
+        if (pts.length < 2) continue;
+        final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+        for (int i = 1; i < pts.length; i++) {
+          path.lineTo(pts[i].dx, pts[i].dy);
+        }
+        canvas.drawPath(path, paint);
+      }
+      return;
+    }
 
     void drawSeg(Offset a, Offset b) {
       if (!dashed) {
@@ -326,6 +345,7 @@ class _ShapePreviewPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ShapePreviewPainter oldDelegate) =>
       oldDelegate.preview.preset != preview.preset ||
+      oldDelegate.preview.customTemplate?.id != preview.customTemplate?.id ||
       oldDelegate.preview.start != preview.start ||
       oldDelegate.preview.end != preview.end ||
       oldDelegate.preview.color != preview.color ||
