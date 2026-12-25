@@ -45,6 +45,7 @@ jobs:
             lib/data/editor/html_import_helper.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
+            lib/data/tools/laser_pointer.dart \
             lib/data/tools/pen_slot.dart \
             lib/components/canvas/_stroke.dart \
             lib/components/canvas/image/editor_image.dart \
@@ -60,6 +61,7 @@ jobs:
             lib/components/canvas/interactive_canvas.dart \
             lib/components/toolbar/eraser_modal.dart \
             lib/components/toolbar/pen_slot_bubble.dart \
+            lib/components/toolbar/tool_style_bubble.dart \
             lib/components/toolbar/toolbar_bubble.dart \
             lib/components/toolbar/toolbar.dart \
             lib/components/toolbar/editor_bottom_sheet.dart \

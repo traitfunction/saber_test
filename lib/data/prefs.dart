@@ -216,6 +216,21 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final lastLaserColor = PlainStow(
+    'lastLaserColor',
+    Colors.red.toARGB32(),
+    volatile: !_isOnMainIsolate,
+  );
+  final lastLaserSize = PlainStow<double>(
+    'lastLaserSize',
+    6.0,
+    volatile: !_isOnMainIsolate,
+  );
+  final lastHighlighterAlpha = PlainStow<int>(
+    'lastHighlighterAlpha',
+    100,
+    volatile: !_isOnMainIsolate,
+  );
   final spenButtonMode = PlainStow(
     'spenButtonMode',
     SpenButtonMode.holdEraser,

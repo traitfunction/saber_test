@@ -1,0 +1,677 @@
+import 'dart:convert';
+
+import 'package:flex_color_picker/flex_color_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:perfect_freehand/perfect_freehand.dart';
+import 'package:saber/data/prefs.dart';
+import 'package:saber/data/tools/highlighter.dart';
+import 'package:saber/data/tools/laser_pointer.dart';
+import 'package:saber/data/tools/pen.dart';
+import 'package:saber/data/tools/pencil.dart';
+import 'package:saber/data/tools/shape_pen.dart';
+
+enum ToolBubbleKind { pen, pencil, highlighter, laser }
+
+class _PaletteGroup {
+  const new(this.name, this.colors);
+
+  final String name;
+  final List<int> colors;
+}
+
+class _StylePreset {
+  const new({
+    required this.label,
+    required this.icon,
+    required this.apply,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback apply;
+}
+
+/// Dedicated floating style bubble for each writing tool on the toolbar:
+/// - 钢笔: 钢笔 / 圆珠笔 / 秀丽笔 / 细线笔 / 图形笔
+/// - 铅笔: HB 素描 / 2B 浓黑 / 自动铅 / 木炭笔
+/// - 荧光笔: 窄行 / 经典平头 / 宽幅涂块 / 柔和淡彩
+/// - 激光笔: 颜色 + 粗细
+///
+/// Every tool keeps its own independent color, size, and style, with curated
+/// academic / Morandi / Mildliner palettes separate from saved custom colors.
+class ToolStyleBubble extends StatefulWidget {
+  const new({
+    super.key,
+    required this.kind,
+    required this.onPenChanged,
+    required this.onUiUpdated,
+  });
+
+  final ToolBubbleKind kind;
+  final void Function(Pen pen) onPenChanged;
+  final VoidCallback onUiUpdated;
+
+  @override
+  State<ToolStyleBubble> createState() => _ToolStyleBubbleState();
+}
+
+class _ToolStyleBubbleState extends State<ToolStyleBubble> {
+  static const _palettes = <_PaletteGroup>[
+    _PaletteGroup('经典学术', [
+      0xFF2B2D42, // 深海墨黑
+      0xFF3E3A4F, // 柔梅炭灰
+      0xFFC83E37, // 朱砂红
+      0xFF8B4D5D, // 莫兰迪玫
+      0xFFB5651D, // 焦糖棕
+      0xFF2E6F40, // 松林绿
+      0xFF1A535C, // 青黛蓝
+      0xFF2B5EA7, // 群青蓝
+    ]),
+    _PaletteGroup('莫兰迪', [
+      0xFF4A4E69, // 烟紫灰
+      0xFF5C677D, // 岩蓝
+      0xFF8DA9C4, // 雾蓝
+      0xFF6C8F7E, // 鼠尾草绿
+      0xFFC0C59C, // 橄榄绿
+      0xFF9A8C98, // 雾霾藕
+      0xFFC9ADA7, // 奶咖灰
+      0xFFD06067, // 陶土粉
+    ]),
+    _PaletteGroup('斑马淡彩', [
+      0xFFD9C7B4, // 暖米
+      0xFFE1CDC8, // 奶桃
+      0xFFDDB4BE, // 烟粉
+      0xFFF9C6D3, // 柔粉
+      0xFFF2E7B1, // 柔黄
+      0xFFD3C780, // 含羞草
+      0xFFBACDD9, // 雾薄荷
+      0xFFBFC7D5, // 冷灰蓝
+    ]),
+  ];
+
+  late var _activePalette = widget.kind == ToolBubbleKind.highlighter ? 2 : 0;
+  late List<int> _customColors = _loadCustomColors();
+
+  List<int> _loadCustomColors() {
+    final raw = stows.customPenColorsJson.value;
+    if (raw.trim().isEmpty) return <int>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return <int>[];
+      return decoded.whereType<num>().map((e) => e.toInt()).toList();
+    } catch (_) {
+      return <int>[];
+    }
+  }
+
+  void _saveCustomColors() {
+    stows.customPenColorsJson.value = jsonEncode(_customColors);
+  }
+
+  Color _currentColor() {
+    switch (widget.kind) {
+      case ToolBubbleKind.pen:
+        return Pen.currentPen.color;
+      case ToolBubbleKind.pencil:
+        return Pencil.currentPencil.color;
+      case ToolBubbleKind.highlighter:
+        return Highlighter.currentHighlighter.color;
+      case ToolBubbleKind.laser:
+        return LaserPointer.currentLaserPointer.color;
+    }
+  }
+
+  double _currentSize() {
+    switch (widget.kind) {
+      case ToolBubbleKind.pen:
+        return Pen.currentPen.options.size;
+      case ToolBubbleKind.pencil:
+        return Pencil.currentPencil.options.size;
+      case ToolBubbleKind.highlighter:
+        return Highlighter.currentHighlighter.options.size;
+      case ToolBubbleKind.laser:
+        return stows.lastLaserSize.value;
+    }
+  }
+
+  void _setColor(int rawArgb) {
+    final opaque = Color(rawArgb).withAlpha(0xFF);
+    setState(() {
+      switch (widget.kind) {
+        case ToolBubbleKind.pen:
+          final pen = Pen.currentPen;
+          pen.color = opaque;
+          if (pen is ShapePen) {
+            stows.lastShapePenColor.value = opaque.toARGB32();
+          } else if (pen.pressureEnabled) {
+            stows.lastFountainPenColor.value = opaque.toARGB32();
+          } else {
+            stows.lastBallpointPenColor.value = opaque.toARGB32();
+          }
+          widget.onPenChanged(pen);
+        case ToolBubbleKind.pencil:
+          final pencil = Pencil.currentPencil;
+          pencil.color = opaque;
+          stows.lastPencilColor.value = opaque.toARGB32();
+          widget.onPenChanged(pencil);
+        case ToolBubbleKind.highlighter:
+          final hl = Highlighter.currentHighlighter;
+          final c = opaque.withAlpha(stows.lastHighlighterAlpha.value);
+          hl.color = c;
+          stows.lastHighlighterColor.value = c.toARGB32();
+          widget.onPenChanged(hl);
+        case ToolBubbleKind.laser:
+          LaserPointer.currentLaserPointer.color = opaque;
+          stows.lastLaserColor.value = opaque.toARGB32();
+      }
+      widget.onUiUpdated();
+    });
+  }
+
+  void _setSize(double size) {
+    setState(() {
+      switch (widget.kind) {
+        case ToolBubbleKind.pen:
+          final pen = Pen.currentPen;
+          pen.options = pen.options.copyWith(size: size);
+          if (pen is ShapePen) {
+            stows.lastShapePenOptions.value = pen.options;
+          } else if (pen.pressureEnabled) {
+            stows.lastFountainPenOptions.value = pen.options;
+          } else {
+            stows.lastBallpointPenOptions.value = pen.options;
+          }
+          widget.onPenChanged(pen);
+        case ToolBubbleKind.pencil:
+          final pencil = Pencil.currentPencil;
+          pencil.options = pencil.options.copyWith(size: size);
+          stows.lastPencilOptions.value = pencil.options;
+          widget.onPenChanged(pencil);
+        case ToolBubbleKind.highlighter:
+          final hl = Highlighter.currentHighlighter;
+          hl.options = hl.options.copyWith(size: size);
+          stows.lastHighlighterOptions.value = hl.options;
+          widget.onPenChanged(hl);
+        case ToolBubbleKind.laser:
+          stows.lastLaserSize.value = size;
+          LaserPointer.currentLaserPointer.options = StrokeOptions(
+            size: size,
+            smoothing: 0.7,
+            streamline: 0.7,
+          );
+      }
+      widget.onUiUpdated();
+    });
+  }
+
+  List<_StylePreset> _stylePresets() {
+    switch (widget.kind) {
+      case ToolBubbleKind.pen:
+        return [
+          _StylePreset(
+            label: '钢笔',
+            icon: Icons.edit,
+            apply: () {
+              final c = Pen.currentPen.color;
+              final s = Pen.currentPen.options.size.clamp(2.0, 12.0);
+              final p = Pen.fountainPen()
+                ..color = c
+                ..pressureEnabled = true
+                ..options = Pen.fountainPenOptions.copyWith(size: s);
+              Pen.currentPen = p;
+              stows.lastFountainPenOptions.value = p.options;
+              stows.lastFountainPenColor.value = c.toARGB32();
+              widget.onPenChanged(p);
+            },
+          ),
+          _StylePreset(
+            label: '圆珠笔',
+            icon: Icons.create_outlined,
+            apply: () {
+              final c = Pen.currentPen.color;
+              final s = Pen.currentPen.options.size.clamp(2.0, 10.0);
+              final p = Pen.ballpointPen()
+                ..color = c
+                ..pressureEnabled = false
+                ..options = Pen.ballpointPenOptions.copyWith(size: s);
+              Pen.currentPen = p;
+              stows.lastBallpointPenOptions.value = p.options;
+              stows.lastBallpointPenColor.value = c.toARGB32();
+              widget.onPenChanged(p);
+            },
+          ),
+          _StylePreset(
+            label: '秀丽笔',
+            icon: Icons.brush_outlined,
+            apply: () {
+              final c = Pen.currentPen.color;
+              final p = Pen.fountainPen()
+                ..color = c
+                ..pressureEnabled = true
+                ..options = Pen.fountainPenOptions.copyWith(
+                  size: 6.5,
+                  thinning: 0.78,
+                  smoothing: 0.65,
+                  streamline: 0.55,
+                  start: StrokeEndOptions.start(
+                    taperEnabled: true,
+                    customTaper: 0.8,
+                  ),
+                  end: StrokeEndOptions.end(
+                    taperEnabled: true,
+                    customTaper: 1.0,
+                  ),
+                );
+              Pen.currentPen = p;
+              stows.lastFountainPenOptions.value = p.options;
+              widget.onPenChanged(p);
+            },
+          ),
+          _StylePreset(
+            label: '细线笔',
+            icon: Icons.horizontal_rule,
+            apply: () {
+              final c = Pen.currentPen.color;
+              final p = Pen.ballpointPen()
+                ..color = c
+                ..pressureEnabled = false
+                ..options = Pen.ballpointPenOptions.copyWith(
+                  size: 2.0,
+                  thinning: 0.0,
+                );
+              Pen.currentPen = p;
+              stows.lastBallpointPenOptions.value = p.options;
+              widget.onPenChanged(p);
+            },
+          ),
+          _StylePreset(
+            label: '图形笔',
+            icon: Icons.interests_outlined,
+            apply: () {
+              final c = Pen.currentPen.color;
+              final p = ShapePen()
+                ..color = c
+                ..options = Pen.shapePenOptions.copyWith(
+                  size: Pen.currentPen.options.size.clamp(2.0, 12.0),
+                );
+              Pen.currentPen = p;
+              stows.lastShapePenOptions.value = p.options;
+              widget.onPenChanged(p);
+            },
+          ),
+        ];
+      case ToolBubbleKind.pencil:
+        return [
+          _StylePreset(
+            label: '自动铅',
+            icon: Icons.edit_outlined,
+            apply: () {
+              final pencil = Pencil.currentPencil;
+              pencil.options = Pen.pencilOptions.copyWith(
+                size: 2.2,
+                thinning: 0.25,
+              );
+              stows.lastPencilOptions.value = pencil.options;
+              widget.onPenChanged(pencil);
+            },
+          ),
+          _StylePreset(
+            label: 'HB 素描',
+            icon: Icons.draw_outlined,
+            apply: () {
+              final pencil = Pencil.currentPencil;
+              pencil.options = Pen.pencilOptions.copyWith(size: 4.5);
+              stows.lastPencilOptions.value = pencil.options;
+              widget.onPenChanged(pencil);
+            },
+          ),
+          _StylePreset(
+            label: '2B 浓黑',
+            icon: Icons.gesture,
+            apply: () {
+              final pencil = Pencil.currentPencil;
+              pencil.options = Pen.pencilOptions.copyWith(
+                size: 7.5,
+                thinning: 0.55,
+              );
+              stows.lastPencilOptions.value = pencil.options;
+              widget.onPenChanged(pencil);
+            },
+          ),
+          _StylePreset(
+            label: '木炭笔',
+            icon: Icons.brush,
+            apply: () {
+              final pencil = Pencil.currentPencil;
+              pencil.options = Pen.pencilOptions.copyWith(
+                size: 13.0,
+                thinning: 0.7,
+              );
+              stows.lastPencilOptions.value = pencil.options;
+              widget.onPenChanged(pencil);
+            },
+          ),
+        ];
+      case ToolBubbleKind.highlighter:
+        return [
+          _StylePreset(
+            label: '窄行划重点',
+            icon: Icons.format_underline,
+            apply: () {
+              stows.lastHighlighterAlpha.value = 100;
+              final hl = Highlighter.currentHighlighter;
+              hl.color = hl.color.withAlpha(100);
+              hl.options = Pen.highlighterOptions.copyWith(size: 20);
+              stows.lastHighlighterOptions.value = hl.options;
+              widget.onPenChanged(hl);
+            },
+          ),
+          _StylePreset(
+            label: '经典平头',
+            icon: Icons.border_color_outlined,
+            apply: () {
+              stows.lastHighlighterAlpha.value = 100;
+              final hl = Highlighter.currentHighlighter;
+              hl.color = hl.color.withAlpha(100);
+              hl.options = Pen.highlighterOptions.copyWith(size: 36);
+              stows.lastHighlighterOptions.value = hl.options;
+              widget.onPenChanged(hl);
+            },
+          ),
+          _StylePreset(
+            label: '宽幅涂块',
+            icon: Icons.crop_7_5,
+            apply: () {
+              stows.lastHighlighterAlpha.value = 90;
+              final hl = Highlighter.currentHighlighter;
+              hl.color = hl.color.withAlpha(90);
+              hl.options = Pen.highlighterOptions.copyWith(size: 58);
+              stows.lastHighlighterOptions.value = hl.options;
+              widget.onPenChanged(hl);
+            },
+          ),
+          _StylePreset(
+            label: '柔和淡彩',
+            icon: Icons.opacity,
+            apply: () {
+              stows.lastHighlighterAlpha.value = 60;
+              final hl = Highlighter.currentHighlighter;
+              hl.color = hl.color.withAlpha(60);
+              hl.options = Pen.highlighterOptions.copyWith(size: 38);
+              stows.lastHighlighterOptions.value = hl.options;
+              widget.onPenChanged(hl);
+            },
+          ),
+        ];
+      case ToolBubbleKind.laser:
+        return const [];
+    }
+  }
+
+  Future<void> _openCustomColorPicker() async {
+    var picked = _currentColor().withAlpha(0xFF);
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('自定义颜色'),
+        content: SingleChildScrollView(
+          child: ColorPicker(
+            color: picked,
+            onColorChanged: (c) => picked = c,
+            pickersEnabled: const <ColorPickerType, bool>{
+              ColorPickerType.wheel: true,
+              ColorPickerType.primary: true,
+            },
+            showColorCode: true,
+            colorCodeHasColor: true,
+            width: 30,
+            height: 30,
+            borderRadius: 15,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('保存并选用'),
+          ),
+        ],
+      ),
+    );
+    if (save != true || !mounted) return;
+    final opaque = picked.withAlpha(0xFF).toARGB32();
+    setState(() {
+      _customColors.remove(opaque);
+      _customColors.insert(0, opaque);
+      if (_customColors.length > 16) {
+        _customColors = _customColors.sublist(0, 16);
+      }
+      _saveCustomColors();
+    });
+    _setColor(opaque);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = ColorScheme.of(context);
+    final presets = _stylePresets();
+    final currentColor = _currentColor();
+    final (minSize, maxSize, divisions) = switch (widget.kind) {
+      ToolBubbleKind.pen => (1.0, 25.0, 24),
+      ToolBubbleKind.pencil => (1.0, 18.0, 17),
+      ToolBubbleKind.highlighter => (10.0, 80.0, 35),
+      ToolBubbleKind.laser => (3.0, 18.0, 15),
+    };
+    final size = _currentSize().clamp(minSize, maxSize);
+    final previewDiameter =
+        (size * (widget.kind == ToolBubbleKind.highlighter ? 0.45 : 1.4))
+            .clamp(6.0, 28.0);
+    final palette = _palettes[_activePalette];
+    final title = switch (widget.kind) {
+      ToolBubbleKind.pen => '钢笔与笔刷',
+      ToolBubbleKind.pencil => '铅笔样式',
+      ToolBubbleKind.highlighter => '荧光笔样式',
+      ToolBubbleKind.laser => '激光笔',
+    };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        if (presets.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in presets)
+                ActionChip(
+                  avatar: Icon(preset.icon, size: 15),
+                  label: Text(preset.label),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    preset.apply();
+                    setState(() {});
+                    widget.onUiUpdated();
+                  },
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Text(
+              '预设色盘',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (int i = 0; i < _palettes.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(_palettes[i].name),
+                          visualDensity: VisualDensity.compact,
+                          selected: _activePalette == i,
+                          onSelected: (_) =>
+                              setState(() => _activePalette = i),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final rawColor in palette.colors)
+              _dot(
+                rawColor,
+                selected:
+                    currentColor.withAlpha(0xFF).toARGB32() ==
+                    Color(rawColor).withAlpha(0xFF).toARGB32(),
+                onTap: () => _setColor(rawColor),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Text(
+              '自定义颜色',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (_customColors.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Text(
+                '长按可删',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
+                  fontSize: 10,
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            InkWell(
+              onTap: _openCustomColorPicker,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colorScheme.primary, width: 1.5),
+                  color: colorScheme.primaryContainer.withValues(alpha: 0.45),
+                ),
+                child: Icon(Icons.add, size: 16, color: colorScheme.primary),
+              ),
+            ),
+            for (final rawColor in _customColors)
+              _dot(
+                rawColor,
+                selected:
+                    currentColor.withAlpha(0xFF).toARGB32() ==
+                    Color(rawColor).withAlpha(0xFF).toARGB32(),
+                onTap: () => _setColor(rawColor),
+                onLongPress: () => setState(() {
+                  _customColors.remove(rawColor);
+                  _saveCustomColors();
+                }),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: Center(
+                child: Container(
+                  width: previewDiameter,
+                  height: previewDiameter,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: currentColor,
+                    border: Border.all(color: Colors.black26),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Slider(
+                value: size,
+                min: minSize,
+                max: maxSize,
+                divisions: divisions,
+                onChanged: _setSize,
+              ),
+            ),
+            SizedBox(
+              width: 30,
+              child: Text(
+                size.toStringAsFixed(size < 10 ? 1 : 0),
+                textAlign: TextAlign.end,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _dot(
+    int rawColor, {
+    required bool selected,
+    required VoidCallback onTap,
+    VoidCallback? onLongPress,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          color: Color(rawColor).withAlpha(0xFF),
+          shape: BoxShape.circle,
+          border: selected
+              ? Border.all(
+                  color: ColorScheme.of(context).onSurface,
+                  width: 2.5,
+                )
+              : Border.all(color: Colors.black12),
+        ),
+      ),
+    );
+  }
+}

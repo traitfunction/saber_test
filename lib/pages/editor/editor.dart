@@ -1127,9 +1127,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   }
 
   Future<void> _handleQuickTap(Offset globalPos, PointerDeviceKind kind) async {
-    // Allow instant finger taps (or stylus taps in read-only mode) on PDF
-    // internal links without interfering with S Pen handwriting.
-    if (kind == .stylus && !coreInfo.readOnly) return;
+    if (currentTool is Eraser && !coreInfo.readOnly) return;
 
     final pageIndex = onWhichPageIsFocalPoint(globalPos);
     if (pageIndex == null) return;
@@ -1139,12 +1137,27 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     if (bg is! PdfEditorImage || renderBox == null) return;
 
     final links = await bg.ensureLinksLoaded();
-    if (links.isEmpty || !mounted) return;
-
+    if (!mounted) return;
     final localPos = renderBox.globalToLocal(globalPos);
     final hit = bg.hitTestLink(localPos, page.size);
     final destPage = hit?.dest?.pageNumber;
+    debugPrint(
+      'PDFLINK_DEBUG tap kind=${kind.name} page=$pageIndex pdfPage=${bg.pdfPage} '
+      'local=$localPos pageSize=${page.size} links=${links.length} hitDest=$destPage',
+    );
     if (destPage == null || destPage < 1) return;
+
+    // If an S Pen quick-tap created a tiny accidental 1-stroke dot on top of
+    // the PDF link, remove that accidental dot before jumping.
+    if (kind == .stylus && history.canUndo && !coreInfo.readOnly) {
+      final last = history.peekUndo();
+      if (last is HistoricAdd && last.images.isEmpty && last.strokes.length == 1) {
+        final s = last.strokes.single;
+        if (s.pageIndex == pageIndex && s.length <= 4) {
+          undo(history.removeAccidentalStroke());
+        }
+      }
+    }
 
     _handlePdfLinkJump(
       PdfLinkJumpNotification(

@@ -10,20 +10,22 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/dynamic_material_app.dart';
+import 'package:saber/components/theming/uni_icon.dart';
 import 'package:saber/components/toolbar/eraser_modal.dart';
 import 'package:saber/components/toolbar/export_bar.dart';
-import 'package:saber/components/toolbar/pen_slot_bubble.dart';
 import 'package:saber/components/toolbar/selection_bar.dart';
 import 'package:saber/components/toolbar/size_picker.dart';
+import 'package:saber/components/toolbar/tool_style_bubble.dart';
 import 'package:saber/components/toolbar/toolbar_bubble.dart';
 import 'package:saber/components/toolbar/toolbar_button.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/data/tools/_tool.dart';
 import 'package:saber/data/tools/eraser.dart';
+import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/pen.dart';
-import 'package:saber/data/tools/pen_slot.dart';
+import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
 import 'package:saber/i18n/strings.g.dart';
 
@@ -82,87 +84,23 @@ class Toolbar extends StatefulWidget {
   @override
   State<Toolbar> createState() => _ToolbarState();
 
-  static const _buttonPaddingHorizontal = EdgeInsets.symmetric(horizontal: 6);
-  static const _buttonPaddingVertical = EdgeInsets.symmetric(vertical: 6);
+  static const _buttonPaddingHorizontal = EdgeInsets.symmetric(horizontal: 5);
+  static const _buttonPaddingVertical = EdgeInsets.symmetric(vertical: 5);
 }
 
 class _ToolbarState extends State<Toolbar> {
-  ValueNotifier<ToolOptions> toolOptionsType = ValueNotifier(ToolOptions.hide);
+  final toolOptionsType = ValueNotifier(ToolOptions.hide);
+  final _penButtonKey = GlobalKey();
+  final _pencilButtonKey = GlobalKey();
+  final _highlighterButtonKey = GlobalKey();
+  final _laserButtonKey = GlobalKey();
   final _eraserButtonKey = GlobalKey();
   final _exportButtonKey = GlobalKey();
-
-  late final _penSlots = PenSlot.decodeList(stows.penSlotsJson.value);
-  String? _activeSlotId;
-  final _slotKeys = <String, GlobalKey>{};
-
-  GlobalKey _keyForSlot(String id) =>
-      _slotKeys.putIfAbsent(id, () => GlobalKey());
-
-  void _savePenSlots() {
-    stows.penSlotsJson.value = PenSlot.encodeList(_penSlots);
-  }
-
-  void _activateSlot(PenSlot slot) {
-    _activeSlotId = slot.id;
-    toolOptionsType.value = .hide;
-    widget.setTool(slot.toPen());
-    setState(() {});
-  }
-
-  void _openSlotBubble(PenSlot slot) {
-    final anchorContext = _keyForSlot(slot.id).currentContext ?? context;
-    ToolbarBubble.show(
-      context: context,
-      anchorContext: anchorContext,
-      maxWidth: 344,
-      estimatedHeight: 340,
-      builder: (bubbleContext) => PenSlotBubble(
-        slot: slot,
-        canDelete: _penSlots.length > 1,
-        onChanged: (updated) {
-          _savePenSlots();
-          if (_activeSlotId == updated.id) {
-            widget.setTool(updated.toPen());
-          }
-          if (mounted) setState(() {});
-        },
-        onDelete: () {
-          Navigator.of(bubbleContext).pop();
-          setState(() {
-            _penSlots.removeWhere((s) => s.id == slot.id);
-            _slotKeys.remove(slot.id);
-            if (_activeSlotId == slot.id) _activeSlotId = null;
-            _savePenSlots();
-          });
-        },
-      ),
-    );
-  }
-
-  void _addPenSlot() {
-    if (_penSlots.length >= 8) return;
-    final newSlot = PenSlot(
-      id: 'slot_${DateTime.now().microsecondsSinceEpoch}',
-      brush: PenBrushPreset.ballpoint,
-      colorValue: 0xFF188038,
-      size: 3.5,
-      pressureEnabled: false,
-    );
-    setState(() {
-      _penSlots.add(newSlot);
-      _savePenSlots();
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openSlotBubble(newSlot);
-    });
-  }
 
   @override
   void initState() {
     _assignKeybindings();
-
     DynamicMaterialApp.addFullscreenListener(_setState);
-
     super.initState();
   }
 
@@ -174,6 +112,7 @@ class _ToolbarState extends State<Toolbar> {
   Keybinding? _ctrlShiftS;
   Keybinding? _f11;
   Keybinding? _ctrlV;
+
   void _assignKeybindings() {
     _ctrlF = Keybinding([
       KeyCode.ctrl,
@@ -200,8 +139,8 @@ class _ToolbarState extends State<Toolbar> {
 
     Keybinder.bind(_ctrlF!, widget.toggleFingerDrawing);
     Keybinder.bind(_ctrlE!, toggleEraser);
-    Keybinder.bind(_ctrlC!, toggleColorOptions);
-    Keybinder.bind(_ctrlShiftS!, toggleExportBar);
+    Keybinder.bind(_ctrlC!, _openActiveToolColorBubble);
+    Keybinder.bind(_ctrlShiftS!, _openExportBubble);
     Keybinder.bind(_f11!, toggleFullscreen);
     Keybinder.bind(_ctrlV!, widget.paste);
   }
@@ -213,6 +152,35 @@ class _ToolbarState extends State<Toolbar> {
     if (_ctrlShiftS != null) Keybinder.remove(_ctrlShiftS!);
     if (_f11 != null) Keybinder.remove(_f11!);
     if (_ctrlV != null) Keybinder.remove(_ctrlV!);
+  }
+
+  void _openToolBubble(GlobalKey key, ToolBubbleKind kind) {
+    final anchorContext = key.currentContext ?? context;
+    ToolbarBubble.show(
+      context: context,
+      anchorContext: anchorContext,
+      maxWidth: 344,
+      estimatedHeight: kind == ToolBubbleKind.laser ? 280 : 350,
+      builder: (_) => ToolStyleBubble(
+        kind: kind,
+        onPenChanged: widget.setTool,
+        onUiUpdated: () {
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
+  void _openActiveToolColorBubble() {
+    if (widget.currentTool == Pencil.currentPencil) {
+      _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
+    } else if (widget.currentTool == Highlighter.currentHighlighter) {
+      _openToolBubble(_highlighterButtonKey, ToolBubbleKind.highlighter);
+    } else if (widget.currentTool == LaserPointer.currentLaserPointer) {
+      _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+    } else {
+      _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
+    }
   }
 
   void _openExportBubble() {
@@ -250,25 +218,6 @@ class _ToolbarState extends State<Toolbar> {
     }
   }
 
-  void toggleColorOptions() {
-    // Open the active pen slot bubble directly (color lives inside each pen's bubble).
-    if (_activeSlotId != null) {
-      final slot = _penSlots.where((s) => s.id == _activeSlotId).firstOrNull;
-      if (slot != null) {
-        _openSlotBubble(slot);
-        return;
-      }
-    }
-    if (_penSlots.isNotEmpty) {
-      _activateSlot(_penSlots.first);
-      _openSlotBubble(_penSlots.first);
-    }
-  }
-
-  void toggleExportBar() {
-    _openExportBubble();
-  }
-
   void toggleFullscreen() async {
     DynamicMaterialApp.setFullscreen(
       !DynamicMaterialApp.isFullscreen,
@@ -276,24 +225,83 @@ class _ToolbarState extends State<Toolbar> {
     );
   }
 
+  Widget _ringToolButton({
+    required GlobalKey buttonKey,
+    required String tooltip,
+    required bool selected,
+    required bool enabled,
+    required Color ringColor,
+    required VoidCallback onTap,
+    required VoidCallback onLongPress,
+    required EdgeInsets padding,
+    required Widget icon,
+  }) {
+    final opaqueRing = ringColor.withAlpha(0xFF);
+    return GestureDetector(
+      key: buttonKey,
+      onLongPress: enabled ? onLongPress : null,
+      child: Padding(
+        padding: padding,
+        child: Tooltip(
+          message: tooltip,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: enabled ? onTap : null,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected
+                    ? ringColor.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                border: Border.all(
+                  color: enabled
+                      ? opaqueRing.withValues(alpha: selected ? 0.95 : 0.65)
+                      : opaqueRing.withValues(alpha: 0.25),
+                  width: selected ? 2.6 : 1.7,
+                ),
+              ),
+              child: Center(
+                child: IconTheme.merge(
+                  data: IconThemeData(
+                    color: selected
+                        ? opaqueRing
+                        : opaqueRing.withValues(alpha: enabled ? 0.85 : 0.35),
+                  ),
+                  child: icon,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
-
     final isToolbarVertical =
         stows.editorToolbarAlignment.value == .left ||
         stows.editorToolbarAlignment.value == .right;
-
     final buttonPadding = isToolbarVertical
         ? Toolbar._buttonPaddingVertical
         : Toolbar._buttonPaddingHorizontal;
 
     if (widget.currentTool == Select.currentSelect) {
-      // Enable selection bar only when selection is done
       toolOptionsType.value = Select.currentSelect.doneSelecting
           ? .select
           : .hide;
     }
+
+    final isPenSelected = widget.currentTool == Pen.currentPen;
+    final isPencilSelected = widget.currentTool == Pencil.currentPencil;
+    final isHighlighterSelected =
+        widget.currentTool == Highlighter.currentHighlighter;
+    final isLaserSelected =
+        widget.currentTool == LaserPointer.currentLaserPointer;
 
     final bars = <Widget>[
       ValueListenableBuilder(
@@ -317,7 +325,6 @@ class _ToolbarState extends State<Toolbar> {
         builder: (context, quill, _) {
           final baseButtonStyle =
               IconButtonTheme.of(context).style ?? const ButtonStyle();
-
           final iconTheme = QuillIconTheme(
             iconButtonUnselectedData: IconButtonData(
               style: baseButtonStyle.copyWith(
@@ -346,7 +353,6 @@ class _ToolbarState extends State<Toolbar> {
                           iconTheme: iconTheme,
                         ),
                       ),
-                      // scrollable on Android and iOS
                       multiRowsDisplay: !Platform.isAndroid && !Platform.isIOS,
                       showUndo: false,
                       showRedo: false,
@@ -362,94 +368,114 @@ class _ToolbarState extends State<Toolbar> {
       Center(
         child: SingleChildScrollView(
           scrollDirection: isToolbarVertical ? .vertical : .horizontal,
-          padding: const .symmetric(horizontal: 6, vertical: 6),
+          padding: const .symmetric(horizontal: 8, vertical: 6),
           child: Flex(
             direction: isToolbarVertical ? .vertical : .horizontal,
             mainAxisSize: .min,
             crossAxisAlignment: .center,
             children: [
-              // Independent multi-pen slots: brush + color + size live inside each bubble.
-              for (final slot in _penSlots)
-                GestureDetector(
-                  key: _keyForSlot(slot.id),
-                  onLongPress: widget.readOnly
-                      ? null
-                      : () {
-                          _activateSlot(slot);
-                          _openSlotBubble(slot);
-                        },
-                  child: Padding(
-                    padding: buttonPadding,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: widget.readOnly
-                          ? null
-                          : () {
-                              if (_activeSlotId == slot.id &&
-                                  widget.currentTool is Pen) {
-                                _openSlotBubble(slot);
-                              } else {
-                                _activateSlot(slot);
-                              }
-                            },
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _activeSlotId == slot.id &&
-                                  widget.currentTool is Pen
-                              ? colorScheme.primaryContainer
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: _activeSlotId == slot.id &&
-                                    widget.currentTool is Pen
-                                ? colorScheme.primary
-                                : Colors.transparent,
-                            width: 1.8,
-                          ),
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Container(
-                              width: (slot.size *
-                                      (slot.brush.isHighlighter ? 0.36 : 2.1))
-                                  .clamp(9.0, 20.0),
-                              height: (slot.size *
-                                      (slot.brush.isHighlighter ? 0.36 : 2.1))
-                                  .clamp(9.0, 20.0),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Color(slot.colorValue).withAlpha(
-                                  slot.brush.isHighlighter ? 190 : 255,
-                                ),
-                                border: Border.all(color: Colors.black26),
-                              ),
-                            ),
-                            Positioned(
-                              right: 1,
-                              bottom: 1,
-                              child: Icon(
-                                slot.brush.icon,
-                                size: 10,
-                                color: colorScheme.onSurface,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+              // Classic tool icons wrapped with live colored rings.
+              _ringToolButton(
+                buttonKey: _penButtonKey,
+                tooltip: '${Pen.currentPen.name}（再点或长按换笔刷/颜色）',
+                selected: isPenSelected,
+                enabled: !widget.readOnly,
+                ringColor: Pen.currentPen.color,
+                padding: buttonPadding,
+                onTap: () {
+                  if (isPenSelected) {
+                    _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
+                  } else {
+                    toolOptionsType.value = .hide;
+                    widget.setTool(Pen.currentPen);
+                  }
+                },
+                onLongPress: () {
+                  widget.setTool(Pen.currentPen);
+                  _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
+                },
+                icon: UniIcon(Pen.currentPen.icon, size: 16),
+              ),
+              _ringToolButton(
+                buttonKey: _pencilButtonKey,
+                tooltip: '${t.editor.pens.pencil}（再点或长按换样式/颜色）',
+                selected: isPencilSelected,
+                enabled: !widget.readOnly,
+                ringColor: Pencil.currentPencil.color,
+                padding: buttonPadding,
+                onTap: () {
+                  if (isPencilSelected) {
+                    _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
+                  } else {
+                    toolOptionsType.value = .hide;
+                    widget.setTool(Pencil.currentPencil);
+                  }
+                },
+                onLongPress: () {
+                  widget.setTool(Pencil.currentPencil);
+                  _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
+                },
+                icon: const FaIcon(Pencil.pencilIcon, size: 15),
+              ),
+              _ringToolButton(
+                buttonKey: _highlighterButtonKey,
+                tooltip: '${t.editor.pens.highlighter}（再点或长按换样式/颜色）',
+                selected: isHighlighterSelected,
+                enabled: !widget.readOnly,
+                ringColor: Highlighter.currentHighlighter.color,
+                padding: buttonPadding,
+                onTap: () {
+                  if (isHighlighterSelected) {
+                    _openToolBubble(
+                      _highlighterButtonKey,
+                      ToolBubbleKind.highlighter,
+                    );
+                  } else {
+                    toolOptionsType.value = .hide;
+                    widget.setTool(Highlighter.currentHighlighter);
+                  }
+                },
+                onLongPress: () {
+                  widget.setTool(Highlighter.currentHighlighter);
+                  _openToolBubble(
+                    _highlighterButtonKey,
+                    ToolBubbleKind.highlighter,
+                  );
+                },
+                icon: const FaIcon(Highlighter.highlighterIcon, size: 15),
+              ),
+              _ringToolButton(
+                buttonKey: _laserButtonKey,
+                tooltip: '${t.editor.pens.laserPointer}（再点或长按换颜色/粗细）',
+                selected: isLaserSelected,
+                enabled: true,
+                ringColor: LaserPointer.currentLaserPointer.color,
+                padding: buttonPadding,
+                onTap: () {
+                  if (isLaserSelected) {
+                    _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+                  } else {
+                    toolOptionsType.value = .hide;
+                    widget.setTool(LaserPointer.currentLaserPointer);
+                  }
+                },
+                onLongPress: () {
+                  widget.setTool(LaserPointer.currentLaserPointer);
+                  _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+                },
+                icon: const Icon(Symbols.stylus_laser_pointer, size: 18),
+              ),
+              SizedBox(
+                width: isToolbarVertical ? 22 : 10,
+                height: isToolbarVertical ? 10 : 22,
+                child: Center(
+                  child: Container(
+                    width: isToolbarVertical ? 18 : 1,
+                    height: isToolbarVertical ? 1 : 18,
+                    color: colorScheme.outlineVariant,
                   ),
                 ),
-              if (_penSlots.length < 8)
-                ToolbarIconButton(
-                  tooltip: '新增独立笔槽',
-                  enabled: !widget.readOnly,
-                  onPressed: _addPenSlot,
-                  padding: buttonPadding,
-                  child: const Icon(Icons.add_circle_outline, size: 18),
-                ),
+              ),
               ToolbarIconButton(
                 tooltip: t.editor.toolbar.select,
                 selected: widget.currentTool is Select,
@@ -473,26 +499,16 @@ class _ToolbarState extends State<Toolbar> {
                       : null,
                 ),
               ),
-              ToolbarIconButton(
-                tooltip: t.editor.pens.laserPointer,
-                selected:
-                    widget.currentTool == LaserPointer.currentLaserPointer,
-                enabled: true, // even in read-only mode
-                onPressed: () {
-                  toolOptionsType.value = .hide;
-                  widget.setTool(LaserPointer.currentLaserPointer);
-                },
-                padding: buttonPadding,
-                child: const Icon(Symbols.stylus_laser_pointer),
-              ),
               GestureDetector(
                 key: _eraserButtonKey,
-                onLongPress: widget.readOnly ? null : () {
-                  if (widget.currentTool is! Eraser) {
-                    widget.setTool(Eraser());
-                  }
-                  _openEraserBubble();
-                },
+                onLongPress: widget.readOnly
+                    ? null
+                    : () {
+                        if (widget.currentTool is! Eraser) {
+                          widget.setTool(Eraser());
+                        }
+                        _openEraserBubble();
+                      },
                 child: ToolbarIconButton(
                   tooltip: t.editor.toolbar.toggleEraser,
                   selected: widget.currentTool is Eraser,
@@ -552,31 +568,25 @@ class _ToolbarState extends State<Toolbar> {
                       : CupertinoIcons.fullscreen,
                 ),
               ),
-              Flex(
-                direction: isToolbarVertical ? .vertical : .horizontal,
-                mainAxisSize: .min,
-                children: [
-                  ToolbarIconButton(
-                    tooltip: t.editor.toolbar.undo,
-                    enabled: !widget.readOnly && widget.isUndoPossible,
-                    onPressed: widget.undo,
-                    padding: buttonPadding,
-                    child: const AdaptiveIcon(
-                      icon: Icons.undo,
-                      cupertinoIcon: CupertinoIcons.arrow_uturn_left,
-                    ),
-                  ),
-                  ToolbarIconButton(
-                    tooltip: t.editor.toolbar.redo,
-                    enabled: !widget.readOnly && widget.isRedoPossible,
-                    onPressed: widget.redo,
-                    padding: buttonPadding,
-                    child: const AdaptiveIcon(
-                      icon: Icons.redo,
-                      cupertinoIcon: CupertinoIcons.arrow_uturn_right,
-                    ),
-                  ),
-                ],
+              ToolbarIconButton(
+                tooltip: t.editor.toolbar.undo,
+                enabled: !widget.readOnly && widget.isUndoPossible,
+                onPressed: widget.undo,
+                padding: buttonPadding,
+                child: const AdaptiveIcon(
+                  icon: Icons.undo,
+                  cupertinoIcon: CupertinoIcons.arrow_uturn_left,
+                ),
+              ),
+              ToolbarIconButton(
+                tooltip: t.editor.toolbar.redo,
+                enabled: !widget.readOnly && widget.isRedoPossible,
+                onPressed: widget.redo,
+                padding: buttonPadding,
+                child: const AdaptiveIcon(
+                  icon: Icons.redo,
+                  cupertinoIcon: CupertinoIcons.arrow_uturn_right,
+                ),
               ),
               ToolbarIconButton(
                 key: _exportButtonKey,
@@ -616,7 +626,6 @@ class _ToolbarState extends State<Toolbar> {
   void dispose() {
     DynamicMaterialApp.removeFullscreenListener(_setState);
     DynamicMaterialApp.setFullscreen(false, updateSystem: true);
-
     _removeKeybindings();
     super.dispose();
   }

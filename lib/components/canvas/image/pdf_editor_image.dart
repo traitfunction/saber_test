@@ -202,11 +202,19 @@ class PdfEditorImage extends EditorImage {
     if (doc == null) return;
     if (pdfPage < 0 || pdfPage >= doc.pages.length) return;
     try {
-      final links = await doc.pages[pdfPage].loadLinks();
+      final links = await doc.pages[pdfPage].loadLinks(
+        compact: false,
+        enableAutoLinkDetection: false,
+      );
+      debugPrint(
+        'PDFLINK_DEBUG load pdfPage=$pdfPage count=${links.length} '
+        'first=${links.isNotEmpty ? links.first.toString() : "none"}',
+      );
       if (links.isNotEmpty) {
         _pdfLinks.value = links;
       }
     } catch (e) {
+      debugPrint('PDFLINK_DEBUG load_err pdfPage=$pdfPage err=$e');
       log.fine('Failed to load PDF links on page $pdfPage: $e');
     }
   }

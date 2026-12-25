@@ -5,6 +5,7 @@ import 'package:perfect_freehand/perfect_freehand.dart';
 import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/extensions/list_extensions.dart';
+import 'package:saber/data/prefs.dart';
 import 'package:saber/data/tools/_tool.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:sbn/tool_id.dart';
@@ -19,8 +20,13 @@ class LaserPointer extends Tool {
   ToolId get toolId => .laserPointer;
 
   static const outerColor = Colors.red;
+  Color color = Color(stows.lastLaserColor.value);
   final pressureEnabled = false;
-  final options = StrokeOptions(smoothing: 0.7, streamline: 0.7);
+  late StrokeOptions options = StrokeOptions(
+    size: stows.lastLaserSize.value,
+    smoothing: 0.7,
+    streamline: 0.7,
+  );
 
   /// List of timings that correspond to the delay between each point
   /// in the stroke. The first point has a delay of 0.
@@ -39,9 +45,9 @@ class LaserPointer extends Tool {
   void onDragStart(Offset position, EditorPage page, int pageIndex) {
     isDrawing = true;
     Pen.currentStroke = LaserStroke(
-      color: outerColor,
+      color: color,
       pressureEnabled: pressureEnabled,
-      options: options.copyWith(),
+      options: options.copyWith(size: stows.lastLaserSize.value),
       pageIndex: pageIndex,
       page: page,
       toolId: toolId,
