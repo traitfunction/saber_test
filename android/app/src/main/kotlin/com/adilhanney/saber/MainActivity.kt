@@ -5,7 +5,9 @@ import android.app.Dialog
 import android.content.Intent
 import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -13,6 +15,7 @@ import android.os.Looper
 import android.print.PdfPrint
 import android.print.PrintAttributes
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.JavascriptInterface
@@ -418,17 +421,64 @@ class MainActivity : FlutterActivity() {
             )
         }
 
-        val header = TextView(this).apply {
+        val density = resources.displayMetrics.density
+        val padH = (18 * density).toInt()
+        val padV = (12 * density).toInt()
+        val radius = 20 * density
+
+        val headerText = TextView(this).apply {
             text = title
-            textSize = 16f
-            setTextColor(Color.parseColor("#1E293B"))
-            setPadding(36, 26, 36, 18)
-            setBackgroundColor(Color.parseColor("#F1F5F9"))
+            textSize = 15.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
         }
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#475569"))
+            val btnSize = (36 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E2E8F0"))
+            }
+            setOnClickListener { dismissPluginDialog() }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(padH, padV, (12 * density).toInt(), padV)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F1F5F9"))
+                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+            }
+            addView(
+                headerText,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(closeBtn)
+        }
+
+        val dm = resources.displayMetrics
+        val dialogW = (dm.widthPixels * 0.72).toInt().coerceIn(
+            (320 * density).toInt().coerceAtMost(dm.widthPixels - (32 * density).toInt()),
+            (580 * density).toInt(),
+        )
+        val webViewH = (dm.heightPixels * 0.50).toInt().coerceIn(
+            (280 * density).toInt(),
+            (520 * density).toInt(),
+        )
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            clipToOutline = true
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = radius
+            }
             addView(
                 header,
                 LinearLayout.LayoutParams(
@@ -440,17 +490,16 @@ class MainActivity : FlutterActivity() {
                 webView,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    (resources.displayMetrics.heightPixels * 0.68).toInt(),
+                    webViewH,
                 )
             )
         }
 
         dialog.setContentView(root)
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.WHITE))
-            val width = (resources.displayMetrics.widthPixels * 0.86).toInt()
-                .coerceAtMost(1400)
-            setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(dialogW, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.32f)
         }
         dialog.setOnDismissListener {
             try {

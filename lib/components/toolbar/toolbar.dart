@@ -54,6 +54,7 @@ class Toolbar extends StatefulWidget {
     required this.exportAsPdf,
     required this.exportAsPng,
     this.clearLaserStrokes,
+    this.openPluginCenter,
   });
 
   final bool readOnly;
@@ -84,6 +85,7 @@ class Toolbar extends StatefulWidget {
   final Future Function(BuildContext)? exportAsPdf;
   final Future Function(BuildContext)? exportAsPng;
   final VoidCallback? clearLaserStrokes;
+  final VoidCallback? openPluginCenter;
 
   @override
   State<Toolbar> createState() => _ToolbarState();
@@ -250,6 +252,7 @@ class _ToolbarState extends State<Toolbar> {
     'photo',
     'paste',
     'text',
+    'plugins',
     'finger',
     'fullscreen',
     'undo',
@@ -273,6 +276,7 @@ class _ToolbarState extends State<Toolbar> {
       'photo': ('插入图片', Icons.photo),
       'paste': ('粘贴', Icons.content_paste),
       'text': ('文字', Icons.text_fields),
+      'plugins': ('插件中心', Icons.widgets_outlined),
       'finger': ('手指书写', CupertinoIcons.hand_draw),
       'fullscreen': ('全屏', Icons.fullscreen),
       'undo': ('撤销', Icons.undo),
@@ -594,6 +598,14 @@ class _ToolbarState extends State<Toolbar> {
           cupertinoIcon: CupertinoIcons.text_cursor,
         ),
       ),
+      if (widget.openPluginCenter != null)
+        'plugins': ToolbarIconButton(
+          tooltip: '插件中心',
+          enabled: true,
+          onPressed: widget.openPluginCenter,
+          padding: buttonPadding,
+          child: const Icon(Icons.widgets_outlined, size: 19),
+        ),
       if (!stows.hideFingerDrawingToggle.value)
         'finger': ValueListenableBuilder(
           valueListenable: stows.editorFingerDrawing,

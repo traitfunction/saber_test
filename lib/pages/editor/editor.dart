@@ -2568,6 +2568,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           exportAsPdf: exportAsPdf,
           exportAsPng: exportAsPng,
           clearLaserStrokes: _clearAllLaserStrokes,
+          openPluginCenter: _openPluginCenter,
         ),
       ),
     );
