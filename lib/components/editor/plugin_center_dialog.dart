@@ -20,8 +20,8 @@ class PluginCenterDialog extends StatefulWidget {
 }
 
 class _PluginCenterDialogState extends State<PluginCenterDialog> {
-  late List<SaberPlugin> _plugins = SaberPlugin.decodeList(
-    stows.installedPluginsJson.value,
+  late List<SaberPlugin> _plugins = List<SaberPlugin>.from(
+    SaberPlugin.decodeList(stows.installedPluginsJson.value),
   );
   var _busy = false;
 
@@ -56,12 +56,14 @@ class _PluginCenterDialogState extends State<PluginCenterDialog> {
           icon: Icons.extension_outlined,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('PLUGIN_DEBUG import failed: $e\n$st');
       if (mounted) {
         ToastBubble.show(
           context,
           message: '导入插件失败：$e',
           icon: Icons.error_outline,
+          duration: const Duration(milliseconds: 2600),
         );
       }
     } finally {

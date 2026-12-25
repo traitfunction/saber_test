@@ -73,16 +73,16 @@ class SaberPlugin {
   }
 
   static List<SaberPlugin> decodeList(String rawJson) {
-    if (rawJson.trim().isEmpty) return const [];
+    if (rawJson.trim().isEmpty) return <SaberPlugin>[];
     try {
       final decoded = jsonDecode(rawJson);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <SaberPlugin>[];
       return decoded
           .map(SaberPlugin.fromJson)
           .whereType<SaberPlugin>()
           .toList();
     } catch (_) {
-      return const [];
+      return <SaberPlugin>[];
     }
   }
 

@@ -261,6 +261,11 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final disabledPackItemsJson = PlainStow(
+    'disabledPackItemsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final lastLaserColor = PlainStow(
     'lastLaserColor',
     Colors.red.toARGB32(),

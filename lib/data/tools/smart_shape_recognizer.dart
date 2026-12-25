@@ -150,16 +150,16 @@ abstract final class SmartShapeRecognizer {
   static const int cloudSize = 40;
 
   static List<CustomShapeTemplate> decodeTemplates(String rawJson) {
-    if (rawJson.trim().isEmpty) return const [];
+    if (rawJson.trim().isEmpty) return <CustomShapeTemplate>[];
     try {
       final decoded = jsonDecode(rawJson);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <CustomShapeTemplate>[];
       return decoded
           .map(CustomShapeTemplate.fromJson)
           .whereType<CustomShapeTemplate>()
           .toList();
     } catch (_) {
-      return const [];
+      return <CustomShapeTemplate>[];
     }
   }
 

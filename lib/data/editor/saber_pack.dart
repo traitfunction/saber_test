@@ -293,16 +293,16 @@ class SaberPack {
   }
 
   static List<PackPalette> decodePalettes(String rawJson) {
-    if (rawJson.trim().isEmpty) return const [];
+    if (rawJson.trim().isEmpty) return <PackPalette>[];
     try {
       final decoded = jsonDecode(rawJson);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <PackPalette>[];
       return decoded
           .map(PackPalette.fromJson)
           .whereType<PackPalette>()
           .toList();
     } catch (_) {
-      return const [];
+      return <PackPalette>[];
     }
   }
 
@@ -310,16 +310,16 @@ class SaberPack {
       jsonEncode([for (final p in list) p.toJson()]);
 
   static List<PackBrushPreset> decodeBrushes(String rawJson) {
-    if (rawJson.trim().isEmpty) return const [];
+    if (rawJson.trim().isEmpty) return <PackBrushPreset>[];
     try {
       final decoded = jsonDecode(rawJson);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <PackBrushPreset>[];
       return decoded
           .map(PackBrushPreset.fromJson)
           .whereType<PackBrushPreset>()
           .toList();
     } catch (_) {
-      return const [];
+      return <PackBrushPreset>[];
     }
   }
 

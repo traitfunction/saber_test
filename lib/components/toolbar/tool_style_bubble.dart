@@ -146,10 +146,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
   var _shapeOptionsExpanded = false;
 
   List<_PaletteGroup> _allPalettes() {
+    final disabled = DisabledPackItems.load().palettes;
     final map = {for (final p in _palettes) p.name: p};
     for (final imported in SaberPack.decodePalettes(
       stows.importedPalettesJson.value,
     )) {
+      if (disabled.contains(imported.name)) continue;
       map[imported.name] = _PaletteGroup(imported.name, imported.colors);
     }
     return map.values.toList();
@@ -682,9 +684,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       case ToolBubbleKind.laser:
         return const [];
       case ToolBubbleKind.shape:
+        final disabledShapes = DisabledPackItems.load().shapes;
         final customShapes = SmartShapeRecognizer.decodeTemplates(
           stows.customShapeTemplatesJson.value,
-        );
+        ).where((tpl) => !disabledShapes.contains(tpl.name));
         return [
           for (final shape in PresetShape.values)
             _StylePreset(
@@ -715,8 +718,13 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
 
   List<_StylePreset> _importedBrushPresets() {
     final kindName = widget.kind.name;
+    final disabledBrushes = DisabledPackItems.load().brushes;
     final imported = SaberPack.decodeBrushes(stows.importedBrushesJson.value)
-        .where((b) => b.kind == kindName);
+        .where(
+          (b) =>
+              b.kind == kindName &&
+              !disabledBrushes.contains('${b.kind}:${b.label}'),
+        );
     return [
       for (final b in imported)
         _StylePreset(

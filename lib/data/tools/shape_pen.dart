@@ -390,13 +390,36 @@ class ShapePen extends Pen {
     ];
   }
 
-  /// Fits [tpl]'s canonical strokes into [rect] preserving aspect ratio and
-  /// densifying straight segments so sharp corners render cleanly.
+  /// Fits [tpl]'s canonical strokes into [rect].
+  ///
+  /// For wide underline/wave templates (e.g. `波浪重点线` or aspect >= 2.2),
+  /// stretches horizontally along `rect.width` with clean periodic height so
+  /// dragging wide produces a crisp horizontal underline instead of shrinking
+  /// or stretching tall. Other shapes preserve their natural aspect ratio.
   static List<List<Offset>> fitTemplateStrokesToRect(
     CustomShapeTemplate tpl,
     Rect rect,
   ) {
     if (tpl.canonicalStrokes.isEmpty) return const [];
+
+    // Special horizontal periodic wave for `波浪重点线` / wavy underlines.
+    if (tpl.name.contains('波浪')) {
+      final width = max(12.0, rect.width);
+      final amp = rect.height.clamp(4.0, 22.0) / 2;
+      final wavelength = max(18.0, amp * 3.8);
+      final midY = rect.center.dy;
+      final steps = max(16, (width / 3.5).round());
+      final pts = <Offset>[
+        for (int i = 0; i <= steps; i++)
+          () {
+            final x = rect.left + width * (i / steps);
+            final phase = (x - rect.left) / wavelength * 2 * pi;
+            return Offset(x, midY + sin(phase) * amp);
+          }(),
+      ];
+      return [pts];
+    }
+
     double minX = double.infinity, minY = double.infinity;
     double maxX = -double.infinity, maxY = -double.infinity;
     for (final s in tpl.canonicalStrokes) {
@@ -409,9 +432,17 @@ class ShapePen extends Pen {
     }
     final tw = max(1e-4, maxX - minX);
     final th = max(1e-4, maxY - minY);
-    final scale = min(max(1.0, rect.width) / tw, max(1.0, rect.height) / th);
-    final drawW = tw * scale;
-    final drawH = th * scale;
+    final isHorizontalStrip = (tw / th) >= 2.2;
+    final double drawW;
+    final double drawH;
+    if (isHorizontalStrip) {
+      drawW = max(1.0, rect.width);
+      drawH = min(max(8.0, rect.height), max(12.0, drawW * (th / tw) * 1.6));
+    } else {
+      final scale = min(max(1.0, rect.width) / tw, max(1.0, rect.height) / th);
+      drawW = tw * scale;
+      drawH = th * scale;
+    }
     final ox = rect.center.dx - drawW / 2;
     final oy = rect.center.dy - drawH / 2;
 

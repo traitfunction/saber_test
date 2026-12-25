@@ -7,11 +7,66 @@ import 'package:saber/components/editor/toast_bubble.dart';
 import 'package:saber/data/editor/saber_pack.dart';
 import 'package:saber/data/file_manager/file_manager.dart';
 import 'package:saber/data/prefs.dart';
+import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/data/tools/smart_shape_recognizer.dart';
 
+/// Persisted enable/disable sets for imported pack items so users can hide
+/// unused palettes, brushes, or shapes without deleting them.
+class DisabledPackItems {
+  const new({
+    required this.palettes,
+    required this.brushes,
+    required this.shapes,
+  });
+
+  final Set<String> palettes;
+  final Set<String> brushes;
+  final Set<String> shapes;
+
+  static DisabledPackItems load() {
+    final raw = stows.disabledPackItemsJson.value;
+    if (raw.trim().isEmpty) {
+      return DisabledPackItems(
+        palettes: <String>{},
+        brushes: <String>{},
+        shapes: <String>{},
+      );
+    }
+    try {
+      final d = jsonDecode(raw);
+      if (d is Map) {
+        Set<String> readSet(String k) {
+          final v = d[k];
+          if (v is List) return v.whereType<String>().toSet();
+          return <String>{};
+        }
+
+        return DisabledPackItems(
+          palettes: readSet('palettes'),
+          brushes: readSet('brushes'),
+          shapes: readSet('shapes'),
+        );
+      }
+    } catch (_) {}
+    return DisabledPackItems(
+      palettes: <String>{},
+      brushes: <String>{},
+      shapes: <String>{},
+    );
+  }
+
+  void save() {
+    stows.disabledPackItemsJson.value = jsonEncode({
+      'palettes': palettes.toList(),
+      'brushes': brushes.toList(),
+      'shapes': shapes.toList(),
+    });
+  }
+}
+
 /// Management dialog for importing/exporting incremental `.saberpack.json`
-/// extension packs (palettes, custom colors, brush presets, `$P` shape
-/// templates, and toolbar/AppBar layout presets) without recompiling the APK.
+/// extension packs with selective import checkboxes and per-item enable/disable
+/// switches so unused items stop cluttering tool menus.
 class SaberPackDialog extends StatefulWidget {
   const new({super.key, this.onChanged});
 
@@ -23,21 +78,20 @@ class SaberPackDialog extends StatefulWidget {
 
 class _SaberPackDialogState extends State<SaberPackDialog> {
   var _busy = false;
+  late DisabledPackItems _disabled = DisabledPackItems.load();
 
-  int get _paletteCount =>
-      SaberPack.decodePalettes(stows.importedPalettesJson.value).length;
-  int get _brushCount =>
-      SaberPack.decodeBrushes(stows.importedBrushesJson.value).length;
-  int get _shapeCount =>
+  List<PackPalette> get _palettes =>
+      SaberPack.decodePalettes(stows.importedPalettesJson.value);
+  List<PackBrushPreset> get _brushes =>
+      SaberPack.decodeBrushes(stows.importedBrushesJson.value);
+  List<CustomShapeTemplate> get _shapes =>
       SmartShapeRecognizer.decodeTemplates(
         stows.customShapeTemplatesJson.value,
-      ).length;
+      );
 
   Future<void> _importPack() async {
     setState(() => _busy = true);
     try {
-      // Use FileType.any on Android because `.saberpack` has no standard
-      // MimeTypeMap entry and causes file_picker custom filters to throw.
       final file = await FilePicker.pickFile(type: FileType.any);
       if (file == null) return;
       final bytes = await file.readAsBytes();
@@ -57,41 +111,26 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
       }
 
       if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text('导入「${pack.name}」'),
-          content: Text('包含：${pack.summaryText()}\n\n同名色盘/笔刷将自动更新，不会覆盖原有内置项。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('确认导入'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
+      final selected = await _showSelectiveImportDialog(pack);
+      if (selected == null || !mounted) return;
 
-      _mergePackIntoStows(pack);
+      _mergePackIntoStows(selected);
       widget.onChanged?.call();
       setState(() {});
       ToastBubble.show(
         context,
-        message: '已导入：${pack.summaryText()}',
+        message: '已导入：${selected.summaryText()}',
         icon: Icons.check_circle_outline,
         duration: const Duration(milliseconds: 2200),
       );
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('PACK_DEBUG import failed: $e\n$st');
       if (mounted) {
         ToastBubble.show(
           context,
           message: '导入失败：$e',
           icon: Icons.error_outline,
-          duration: const Duration(milliseconds: 2000),
+          duration: const Duration(milliseconds: 2600),
         );
       }
     } finally {
@@ -99,14 +138,177 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
     }
   }
 
+  Future<SaberPack?> _showSelectiveImportDialog(SaberPack pack) {
+    final selPalettes = <String>{for (final p in pack.palettes) p.name};
+    final selBrushes = <String>{
+      for (final b in pack.brushes) '${b.kind}:${b.label}',
+    };
+    final selShapes = <String>{for (final s in pack.shapes) s.name};
+    var includeColors = pack.customColors.isNotEmpty;
+    var includeToolbar = pack.toolbarLayout != null;
+    var includeAppBar = pack.appBarLayout != null;
+
+    return showDialog<SaberPack>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('导入「${pack.name}」'),
+          content: SizedBox(
+            width: 340,
+            height: 360,
+            child: ListView(
+              children: [
+                Text(
+                  '勾选你想导入的项目（不用的取消勾选，不占工具栏位置）：',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: ColorScheme.of(context).onSurfaceVariant,
+                  ),
+                ),
+                if (pack.palettes.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    '色盘',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  for (final p in pack.palettes)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(p.name),
+                      subtitle: Text('${p.colors.length} 色'),
+                      value: selPalettes.contains(p.name),
+                      onChanged: (v) => setDialogState(() {
+                        if (v == true) {
+                          selPalettes.add(p.name);
+                        } else {
+                          selPalettes.remove(p.name);
+                        }
+                      }),
+                    ),
+                ],
+                if (pack.brushes.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    '笔刷',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  for (final b in pack.brushes)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(b.label),
+                      subtitle: Text('${b.kind} · ${b.size}'),
+                      value: selBrushes.contains('${b.kind}:${b.label}'),
+                      onChanged: (v) => setDialogState(() {
+                        final k = '${b.kind}:${b.label}';
+                        if (v == true) {
+                          selBrushes.add(k);
+                        } else {
+                          selBrushes.remove(k);
+                        }
+                      }),
+                    ),
+                ],
+                if (pack.shapes.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    '形状模板',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  for (final s in pack.shapes)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(s.name),
+                      subtitle: Text('${s.canonicalStrokes.length} 笔'),
+                      value: selShapes.contains(s.name),
+                      onChanged: (v) => setDialogState(() {
+                        if (v == true) {
+                          selShapes.add(s.name);
+                        } else {
+                          selShapes.remove(s.name);
+                        }
+                      }),
+                    ),
+                ],
+                if (pack.customColors.isNotEmpty)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('自定义颜色（${pack.customColors.length} 个）'),
+                    value: includeColors,
+                    onChanged: (v) =>
+                        setDialogState(() => includeColors = v ?? false),
+                  ),
+                if (pack.toolbarLayout != null)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('工具栏布局预设'),
+                    value: includeToolbar,
+                    onChanged: (v) =>
+                        setDialogState(() => includeToolbar = v ?? false),
+                  ),
+                if (pack.appBarLayout != null)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('顶栏布局预设'),
+                    value: includeAppBar,
+                    onChanged: (v) =>
+                        setDialogState(() => includeAppBar = v ?? false),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final filtered = SaberPack(
+                  schemaVersion: pack.schemaVersion,
+                  name: pack.name,
+                  palettes: [
+                    for (final p in pack.palettes)
+                      if (selPalettes.contains(p.name)) p,
+                  ],
+                  brushes: [
+                    for (final b in pack.brushes)
+                      if (selBrushes.contains('${b.kind}:${b.label}')) b,
+                  ],
+                  shapes: [
+                    for (final s in pack.shapes)
+                      if (selShapes.contains(s.name)) s,
+                  ],
+                  customColors: includeColors ? pack.customColors : const [],
+                  toolbarLayout: includeToolbar ? pack.toolbarLayout : null,
+                  appBarLayout: includeAppBar ? pack.appBarLayout : null,
+                  paletteOrder: pack.paletteOrder,
+                );
+                if (filtered.isEmpty) {
+                  Navigator.pop(dialogContext);
+                  return;
+                }
+                Navigator.pop(dialogContext, filtered);
+              },
+              child: const Text('确认导入'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _mergePackIntoStows(SaberPack pack) {
     if (pack.palettes.isNotEmpty) {
-      final existing = SaberPack.decodePalettes(
-        stows.importedPalettesJson.value,
-      );
+      final existing = _palettes;
       final map = {for (final p in existing) p.name: p};
       for (final p in pack.palettes) {
         map[p.name] = p;
+        _disabled.palettes.remove(p.name);
       }
       stows.importedPalettesJson.value = SaberPack.encodePalettes(
         map.values.toList(),
@@ -134,10 +336,12 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
     }
 
     if (pack.brushes.isNotEmpty) {
-      final existing = SaberPack.decodeBrushes(stows.importedBrushesJson.value);
+      final existing = _brushes;
       final map = {for (final b in existing) '${b.kind}:${b.label}': b};
       for (final b in pack.brushes) {
-        map['${b.kind}:${b.label}'] = b;
+        final key = '${b.kind}:${b.label}';
+        map[key] = b;
+        _disabled.brushes.remove(key);
       }
       stows.importedBrushesJson.value = SaberPack.encodeBrushes(
         map.values.toList(),
@@ -145,10 +349,13 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
     }
 
     if (pack.shapes.isNotEmpty) {
-      final existing = SmartShapeRecognizer.decodeTemplates(
-        stows.customShapeTemplatesJson.value,
-      );
-      final merged = [...pack.shapes, ...existing];
+      final existing = _shapes;
+      final byName = {for (final s in existing) s.name: s};
+      for (final s in pack.shapes) {
+        byName[s.name] = s;
+        _disabled.shapes.remove(s.name);
+      }
+      final merged = byName.values.toList();
       if (merged.length > 60) {
         merged.removeRange(60, merged.length);
       }
@@ -156,6 +363,7 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
           SmartShapeRecognizer.encodeTemplates(merged);
     }
 
+    _disabled.save();
     if (pack.toolbarLayout != null) {
       stows.toolbarLayoutJson.value = jsonEncode(pack.toolbarLayout);
     }
@@ -191,12 +399,10 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
 
       final pack = SaberPack(
         name: '我的 Saber 配置包',
-        palettes: SaberPack.decodePalettes(stows.importedPalettesJson.value),
+        palettes: _palettes,
         customColors: customColors,
-        brushes: SaberPack.decodeBrushes(stows.importedBrushesJson.value),
-        shapes: SmartShapeRecognizer.decodeTemplates(
-          stows.customShapeTemplatesJson.value,
-        ),
+        brushes: _brushes,
+        shapes: _shapes,
         toolbarLayout: tryDecodeMap(stows.toolbarLayoutJson.value),
         appBarLayout: tryDecodeMap(stows.appBarLayoutJson.value),
       );
@@ -218,59 +424,185 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
     }
   }
 
+  void _togglePalette(String name, bool enable) {
+    setState(() {
+      if (enable) {
+        _disabled.palettes.remove(name);
+      } else {
+        _disabled.palettes.add(name);
+      }
+      _disabled.save();
+    });
+    widget.onChanged?.call();
+  }
+
+  void _toggleBrush(String key, bool enable) {
+    setState(() {
+      if (enable) {
+        _disabled.brushes.remove(key);
+      } else {
+        _disabled.brushes.add(key);
+      }
+      _disabled.save();
+    });
+    widget.onChanged?.call();
+  }
+
+  void _toggleShape(String name, bool enable) {
+    setState(() {
+      if (enable) {
+        _disabled.shapes.remove(name);
+      } else {
+        _disabled.shapes.add(name);
+        if (ShapePen.activeCustomTemplate?.name == name) {
+          ShapePen.activeCustomTemplate = null;
+        }
+      }
+      _disabled.save();
+    });
+    widget.onChanged?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
+    final palettes = _palettes;
+    final brushes = _brushes;
+    final shapes = _shapes;
+
     return AlertDialog(
-      title: const Text('扩展包（免重编增量更新）'),
+      title: const Text('扩展包管理'),
       content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        width: 360,
+        height: 400,
+        child: ListView(
           children: [
             Text(
-              '导入 .json / .saberpack.json 即可随时添加新配色方案、笔刷参数、自定义形状和工具栏布局，无需重新编译 APK。',
+              '导入时可自由勾选；已导入的也可随时关闭开关隐藏（不占工具栏位置）或彻底删除。',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 12),
-            _statRow(
-              context,
-              icon: Icons.palette_outlined,
-              label: '已导入色盘',
-              count: _paletteCount,
-              onClear: _paletteCount == 0
-                  ? null
-                  : () => setState(() {
-                      stows.importedPalettesJson.value = '';
-                      widget.onChanged?.call();
-                    }),
+            const SizedBox(height: 8),
+            ExpansionTile(
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              leading: Icon(Icons.palette_outlined, color: colorScheme.primary),
+              title: Text('已导入色盘（${palettes.length}）'),
+              children: [
+                for (final p in palettes)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.only(left: 12),
+                    title: Text(p.name),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Switch.adaptive(
+                          value: !_disabled.palettes.contains(p.name),
+                          onChanged: (v) => _togglePalette(p.name, v),
+                        ),
+                        IconButton(
+                          tooltip: '删除',
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () => setState(() {
+                            final next = palettes
+                              ..removeWhere((x) => x.name == p.name);
+                            stows.importedPalettesJson.value =
+                                SaberPack.encodePalettes(next);
+                            _disabled.palettes.remove(p.name);
+                            _disabled.save();
+                            widget.onChanged?.call();
+                          }),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
-            _statRow(
-              context,
-              icon: Icons.brush_outlined,
-              label: '已导入笔刷',
-              count: _brushCount,
-              onClear: _brushCount == 0
-                  ? null
-                  : () => setState(() {
-                      stows.importedBrushesJson.value = '';
-                      widget.onChanged?.call();
-                    }),
+            ExpansionTile(
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              leading: Icon(Icons.brush_outlined, color: colorScheme.primary),
+              title: Text('已导入笔刷（${brushes.length}）'),
+              children: [
+                for (final b in brushes)
+                  () {
+                    final key = '${b.kind}:${b.label}';
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.only(left: 12),
+                      title: Text(b.label),
+                      subtitle: Text(b.kind),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Switch.adaptive(
+                            value: !_disabled.brushes.contains(key),
+                            onChanged: (v) => _toggleBrush(key, v),
+                          ),
+                          IconButton(
+                            tooltip: '删除',
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            onPressed: () => setState(() {
+                              final next = brushes
+                                ..removeWhere(
+                                  (x) => '${x.kind}:${x.label}' == key,
+                                );
+                              stows.importedBrushesJson.value =
+                                  SaberPack.encodeBrushes(next);
+                              _disabled.brushes.remove(key);
+                              _disabled.save();
+                              widget.onChanged?.call();
+                            }),
+                          ),
+                        ],
+                      ),
+                    );
+                  }(),
+              ],
             ),
-            _statRow(
-              context,
-              icon: Icons.category_outlined,
-              label: '自定义形状模板',
-              count: _shapeCount,
-              onClear: _shapeCount == 0
-                  ? null
-                  : () => setState(() {
-                      stows.customShapeTemplatesJson.value = '';
-                      widget.onChanged?.call();
-                    }),
+            ExpansionTile(
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              leading: Icon(
+                Icons.category_outlined,
+                color: colorScheme.primary,
+              ),
+              title: Text('自定义形状（${shapes.length}）'),
+              children: [
+                for (final s in shapes)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.only(left: 12),
+                    title: Text(s.name),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Switch.adaptive(
+                          value: !_disabled.shapes.contains(s.name),
+                          onChanged: (v) => _toggleShape(s.name, v),
+                        ),
+                        IconButton(
+                          tooltip: '删除',
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () => setState(() {
+                            final next = shapes
+                              ..removeWhere((x) => x.id == s.id);
+                            stows.customShapeTemplatesJson.value =
+                                SmartShapeRecognizer.encodeTemplates(next);
+                            _disabled.shapes.remove(s.name);
+                            _disabled.save();
+                            if (ShapePen.activeCustomTemplate?.id == s.id) {
+                              ShapePen.activeCustomTemplate = null;
+                            }
+                            widget.onChanged?.call();
+                          }),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ],
         ),
@@ -278,7 +610,7 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
       actions: [
         TextButton(
           onPressed: _exportCurrentPack,
-          child: const Text('导出当前配置'),
+          child: const Text('导出当前'),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -296,33 +628,6 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
           label: const Text('导入扩展包'),
         ),
       ],
-    );
-  }
-
-  Widget _statRow(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required int count,
-    VoidCallback? onClear,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: ColorScheme.of(context).primary),
-          const SizedBox(width: 8),
-          Expanded(child: Text('$label：$count')),
-          if (onClear != null)
-            TextButton(
-              onPressed: onClear,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('清空'),
-            ),
-        ],
-      ),
     );
   }
 }
