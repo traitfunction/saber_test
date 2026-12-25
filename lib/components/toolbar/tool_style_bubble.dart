@@ -11,7 +11,7 @@ import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 
-enum ToolBubbleKind { pen, pencil, highlighter, laser }
+enum ToolBubbleKind { pen, pencil, highlighter, laser, shape }
 
 class _PaletteGroup {
   const new(this.name, this.colors);
@@ -314,6 +314,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         return Highlighter.currentHighlighter.color;
       case ToolBubbleKind.laser:
         return LaserPointer.currentLaserPointer.color;
+      case ToolBubbleKind.shape:
+        return ShapePen.currentShapePen.color;
     }
   }
 
@@ -327,6 +329,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         return Highlighter.currentHighlighter.options.size;
       case ToolBubbleKind.laser:
         return stows.lastLaserSize.value;
+      case ToolBubbleKind.shape:
+        return ShapePen.currentShapePen.options.size;
     }
   }
 
@@ -359,6 +363,11 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         case ToolBubbleKind.laser:
           LaserPointer.currentLaserPointer.color = opaque;
           stows.lastLaserColor.value = opaque.toARGB32();
+        case ToolBubbleKind.shape:
+          final sp = ShapePen.currentShapePen;
+          sp.color = opaque;
+          stows.lastShapePenColor.value = opaque.toARGB32();
+          widget.onPenChanged(sp);
       }
       widget.onUiUpdated();
     });
@@ -395,6 +404,11 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
             smoothing: 0.7,
             streamline: 0.7,
           );
+        case ToolBubbleKind.shape:
+          final sp = ShapePen.currentShapePen;
+          sp.options = sp.options.copyWith(size: size);
+          stows.lastShapePenOptions.value = sp.options;
+          widget.onPenChanged(sp);
       }
       widget.onUiUpdated();
     });
@@ -647,6 +661,19 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         ];
       case ToolBubbleKind.laser:
         return const [];
+      case ToolBubbleKind.shape:
+        return [
+          for (final shape in PresetShape.values)
+            _StylePreset(
+              label: shape.label,
+              icon: shape.icon,
+              isSelected: () => ShapePen.activePreset == shape,
+              apply: () {
+                ShapePen.activePreset = shape;
+                widget.onPenChanged(ShapePen.currentShapePen);
+              },
+            ),
+        ];
     }
   }
 
@@ -707,6 +734,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       ToolBubbleKind.pencil => (1.0, 18.0, 17),
       ToolBubbleKind.highlighter => (10.0, 80.0, 35),
       ToolBubbleKind.laser => (3.0, 18.0, 15),
+      ToolBubbleKind.shape => (1.0, 18.0, 17),
     };
     final size = _currentSize().clamp(minSize, maxSize);
     final previewDiameter =
@@ -721,6 +749,7 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       ToolBubbleKind.pencil => '铅笔样式',
       ToolBubbleKind.highlighter => '荧光笔样式',
       ToolBubbleKind.laser => '激光笔',
+      ToolBubbleKind.shape => '形状画笔（拖动画图）',
     };
 
     return Column(

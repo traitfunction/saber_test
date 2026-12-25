@@ -47,6 +47,7 @@ jobs:
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
             lib/data/tools/laser_pointer.dart \
+            lib/data/tools/shape_pen.dart \
             lib/data/tools/pen_slot.dart \
             lib/components/canvas/_stroke.dart \
             lib/components/canvas/canvas_image.dart \

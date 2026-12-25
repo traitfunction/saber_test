@@ -118,6 +118,7 @@ Future<OrderedLayout?> showReorderItemsDialog({
               ],
               Expanded(
                 child: ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
                   itemCount: workingOrder.length,
                   onReorderItem: (oldIndex, newIndex) {
                     setDialogState(() {
@@ -129,60 +130,126 @@ Future<OrderedLayout?> showReorderItemsDialog({
                     final id = workingOrder[index];
                     final spec = byId[id]!;
                     final isHidden = workingHidden.contains(id);
-                    return ListTile(
+                    return Material(
                       key: ValueKey(id),
-                      dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: const Icon(Icons.drag_handle, size: 20),
-                      title: Row(
-                        children: [
-                          if (spec.icon != null) ...[
-                            Icon(
-                              spec.icon,
-                              size: 16,
-                              color: isHidden
-                                  ? ColorScheme.of(
-                                      context,
-                                    ).onSurfaceVariant.withValues(alpha: 0.45)
-                                  : null,
+                      color: Colors.transparent,
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                        ),
+                        leading: ReorderableDragStartListener(
+                          index: index,
+                          child: const SizedBox(
+                            width: 34,
+                            height: 40,
+                            child: Center(
+                              child: Icon(Icons.drag_handle, size: 20),
                             ),
-                            const SizedBox(width: 8),
-                          ],
-                          Expanded(
-                            child: Text(
-                              spec.label,
-                              style: TextStyle(
+                          ),
+                        ),
+                        title: Row(
+                          children: [
+                            if (spec.icon != null) ...[
+                              Icon(
+                                spec.icon,
+                                size: 16,
                                 color: isHidden
                                     ? ColorScheme.of(
                                         context,
-                                      ).onSurfaceVariant.withValues(alpha: 0.5)
+                                      ).onSurfaceVariant.withValues(alpha: 0.45)
                                     : null,
                               ),
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: Text(
+                                spec.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: isHidden
+                                      ? ColorScheme.of(
+                                          context,
+                                        ).onSurfaceVariant
+                                            .withValues(alpha: 0.5)
+                                      : null,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      subtitle: spec.preview ??
-                          (spec.subtitle != null ? Text(spec.subtitle!) : null),
-                      trailing: allowHide
-                          ? Switch.adaptive(
-                              value: !isHidden,
-                              onChanged: (show) {
-                                setDialogState(() {
-                                  if (show) {
-                                    workingHidden.remove(id);
-                                  } else {
-                                    // Keep at least one item visible.
-                                    if (workingOrder.length -
-                                            workingHidden.length >
-                                        1) {
-                                      workingHidden.add(id);
+                          ],
+                        ),
+                        subtitle:
+                            spec.preview ??
+                            (spec.subtitle != null
+                                ? Text(spec.subtitle!)
+                                : null),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: '上移',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: 16,
+                              ),
+                              onPressed: index == 0
+                                  ? null
+                                  : () => setDialogState(() {
+                                      final moved = workingOrder.removeAt(
+                                        index,
+                                      );
+                                      workingOrder.insert(index - 1, moved);
+                                    }),
+                            ),
+                            IconButton(
+                              tooltip: '下移',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_downward_rounded,
+                                size: 16,
+                              ),
+                              onPressed: index == workingOrder.length - 1
+                                  ? null
+                                  : () => setDialogState(() {
+                                      final moved = workingOrder.removeAt(
+                                        index,
+                                      );
+                                      workingOrder.insert(index + 1, moved);
+                                    }),
+                            ),
+                            if (allowHide)
+                              Switch.adaptive(
+                                value: !isHidden,
+                                onChanged: (show) {
+                                  setDialogState(() {
+                                    if (show) {
+                                      workingHidden.remove(id);
+                                    } else {
+                                      // Keep at least one item visible.
+                                      if (workingOrder.length -
+                                              workingHidden.length >
+                                          1) {
+                                        workingHidden.add(id);
+                                      }
                                     }
-                                  }
-                                });
-                              },
-                            )
-                          : null,
+                                  });
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),

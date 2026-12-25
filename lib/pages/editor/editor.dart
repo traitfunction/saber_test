@@ -2271,6 +2271,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
               Highlighter.currentHighlighter = tool;
             } else if (tool is Pencil) {
               Pencil.currentPencil = tool;
+            } else if (tool is ShapePen) {
+              ShapePen.currentShapePen = tool;
             } else if (tool is Pen) {
               Pen.currentPen = tool;
             }

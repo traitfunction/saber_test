@@ -28,6 +28,7 @@ import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/pen.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
+import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/i18n/strings.g.dart';
 
 class Toolbar extends StatefulWidget {
@@ -97,6 +98,7 @@ class _ToolbarState extends State<Toolbar> {
   final _pencilButtonKey = GlobalKey();
   final _highlighterButtonKey = GlobalKey();
   final _laserButtonKey = GlobalKey();
+  final _shapeButtonKey = GlobalKey();
   final _eraserButtonKey = GlobalKey();
   final _exportButtonKey = GlobalKey();
 
@@ -162,8 +164,12 @@ class _ToolbarState extends State<Toolbar> {
     ToolbarBubble.show(
       context: context,
       anchorContext: anchorContext,
-      maxWidth: 344,
-      estimatedHeight: kind == ToolBubbleKind.laser ? 410 : 350,
+      maxWidth: kind == ToolBubbleKind.shape ? 364 : 344,
+      estimatedHeight: kind == ToolBubbleKind.laser
+          ? 410
+          : kind == ToolBubbleKind.shape
+          ? 430
+          : 350,
       builder: (_) => ToolStyleBubble(
         kind: kind,
         onPenChanged: widget.setTool,
@@ -184,6 +190,8 @@ class _ToolbarState extends State<Toolbar> {
       _openToolBubble(_highlighterButtonKey, ToolBubbleKind.highlighter);
     } else if (widget.currentTool == LaserPointer.currentLaserPointer) {
       _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+    } else if (widget.currentTool is ShapePen) {
+      _openToolBubble(_shapeButtonKey, ToolBubbleKind.shape);
     } else {
       _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
     }
@@ -235,6 +243,7 @@ class _ToolbarState extends State<Toolbar> {
     'pen',
     'pencil',
     'highlighter',
+    'shape',
     'laser',
     'select',
     'eraser',
@@ -257,6 +266,7 @@ class _ToolbarState extends State<Toolbar> {
       'pen': ('钢笔', Icons.edit),
       'pencil': ('铅笔', Icons.draw_outlined),
       'highlighter': ('荧光笔', Icons.border_color_outlined),
+      'shape': ('形状画笔', Icons.category_outlined),
       'laser': ('激光笔', Symbols.stylus_laser_pointer),
       'select': ('套索选择', CupertinoIcons.lasso),
       'eraser': ('橡皮擦', Icons.auto_fix_normal),
@@ -394,10 +404,13 @@ class _ToolbarState extends State<Toolbar> {
           : .hide;
     }
 
-    final isPenSelected = widget.currentTool == Pen.currentPen;
+    final isPenSelected =
+        widget.currentTool == Pen.currentPen &&
+        widget.currentTool is! ShapePen;
     final isPencilSelected = widget.currentTool == Pencil.currentPencil;
     final isHighlighterSelected =
         widget.currentTool == Highlighter.currentHighlighter;
+    final isShapeSelected = widget.currentTool is ShapePen;
     final isLaserSelected =
         widget.currentTool == LaserPointer.currentLaserPointer;
 
@@ -468,6 +481,27 @@ class _ToolbarState extends State<Toolbar> {
           _openToolBubble(_highlighterButtonKey, ToolBubbleKind.highlighter);
         },
         icon: const FaIcon(Highlighter.highlighterIcon, size: 15),
+      ),
+      'shape': _ringToolButton(
+        buttonKey: _shapeButtonKey,
+        tooltip: '形状画笔（${ShapePen.activePreset.label}，再点或长按换形状/颜色）',
+        selected: isShapeSelected,
+        enabled: !widget.readOnly,
+        ringColor: ShapePen.currentShapePen.color,
+        padding: buttonPadding,
+        onTap: () {
+          if (isShapeSelected) {
+            _openToolBubble(_shapeButtonKey, ToolBubbleKind.shape);
+          } else {
+            toolOptionsType.value = .hide;
+            widget.setTool(ShapePen.currentShapePen);
+          }
+        },
+        onLongPress: () {
+          widget.setTool(ShapePen.currentShapePen);
+          _openToolBubble(_shapeButtonKey, ToolBubbleKind.shape);
+        },
+        icon: Icon(ShapePen.activePreset.icon, size: 17),
       ),
       'laser': _ringToolButton(
         buttonKey: _laserButtonKey,

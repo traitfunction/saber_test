@@ -211,7 +211,9 @@ class _CanvasImageState extends State<CanvasImage> {
           if (!widget.readOnly)
             for (double x = -20; x <= 20; x += 20)
               for (double y = -20; y <= 20; y += 20)
-                if (x != 0 || y != 0) // ignore (0,0)
+                if ((x != 0 || y != 0) &&
+                    !((x == 0 && widget.image.dstRect.width < 72) ||
+                        (y == 0 && widget.image.dstRect.height < 72)))
                   _CanvasImageResizeHandle(
                     active: active,
                     position: Offset(x, y),
@@ -221,8 +223,8 @@ class _CanvasImageState extends State<CanvasImage> {
                   ),
           if (active && !widget.isBackground && !widget.readOnly)
             Positioned(
-              right: 0,
-              top: -46,
+              right: -6,
+              top: -42,
               child: DeferPointer(
                 paintOnTop: true,
                 child: Material(
@@ -333,9 +335,18 @@ class _CanvasImageResizeHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
+    final minSide = min(image.dstRect.width, image.dstRect.height);
+    // Keep handles compact and proportional so tiny cropped screenshots stay
+    // crisp and unobstructed while retaining an easy touch hit-area.
+    final dotSize = minSide < 60
+        ? 7.0
+        : minSide < 120
+        ? 9.0
+        : 12.0;
+    final hitSize = minSide < 60 ? 20.0 : 28.0;
     return Positioned(
-      left: (position.dx.sign + 1) / 2 * image.dstRect.width - 20,
-      top: (position.dy.sign + 1) / 2 * image.dstRect.height - 20,
+      left: (position.dx.sign + 1) / 2 * image.dstRect.width - hitSize / 2,
+      top: (position.dy.sign + 1) / 2 * image.dstRect.height - hitSize / 2,
       child: DeferPointer(
         paintOnTop: true,
         child: MouseRegion(
@@ -438,13 +449,28 @@ class _CanvasImageResizeHandle extends StatelessWidget {
             child: AnimatedOpacity(
               opacity: active ? 1 : 0,
               duration: const Duration(milliseconds: 100),
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colorScheme.onSurface,
-                  shape: .circle,
-                  border: Border.all(color: colorScheme.surface, width: 2),
+              child: SizedBox(
+                width: hitSize,
+                height: hitSize,
+                child: Center(
+                  child: Container(
+                    width: dotSize,
+                    height: dotSize,
+                    decoration: BoxDecoration(
+                      color: colorScheme.primary,
+                      shape: .circle,
+                      border: Border.all(
+                        color: colorScheme.surface,
+                        width: minSide < 60 ? 1.4 : 2.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.28),
+                          blurRadius: 3,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
