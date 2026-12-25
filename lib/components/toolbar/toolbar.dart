@@ -93,6 +93,7 @@ class _ToolbarState extends State<Toolbar> {
   ValueNotifier<bool> showExportOptions = ValueNotifier(false);
   ValueNotifier<bool> showColorOptions = ValueNotifier(false);
   ValueNotifier<ToolOptions> toolOptionsType = ValueNotifier(ToolOptions.hide);
+  final _eraserButtonKey = GlobalKey();
 
   @override
   void initState() {
@@ -152,14 +153,21 @@ class _ToolbarState extends State<Toolbar> {
     if (_ctrlV != null) Keybinder.remove(_ctrlV!);
   }
 
+  void _openEraserBubble() {
+    final anchorContext = _eraserButtonKey.currentContext ?? context;
+    EraserModal.showBubble(
+      context: context,
+      anchorContext: anchorContext,
+      onEraserChanged: widget.setTool,
+    );
+  }
+
   void toggleEraser() {
+    toolOptionsType.value = .hide;
     if (widget.currentTool is Eraser) {
-      toolOptionsType.value = toolOptionsType.value == .eraser
-          ? .hide
-          : .eraser;
+      _openEraserBubble();
     } else {
       widget.setTool(Eraser());
-      toolOptionsType.value = .eraser;
     }
   }
 
@@ -245,9 +253,6 @@ class _ToolbarState extends State<Toolbar> {
               .pencil => PenModal(
                 getTool: () => Pencil.currentPencil,
                 setTool: widget.setTool,
-              ),
-              .eraser => EraserModal(
-                onEraserChanged: widget.setTool,
               ),
               .select => SelectionBar(
                 duplicateSelection: widget.duplicateSelection,
@@ -450,13 +455,22 @@ class _ToolbarState extends State<Toolbar> {
                 padding: buttonPadding,
                 child: const Icon(Symbols.stylus_laser_pointer),
               ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.toggleEraser,
-                selected: widget.currentTool is Eraser,
-                enabled: !widget.readOnly,
-                onPressed: toggleEraser,
-                padding: buttonPadding,
-                child: const FaIcon(FontAwesomeIcons.eraser, size: 16),
+              GestureDetector(
+                key: _eraserButtonKey,
+                onLongPress: widget.readOnly ? null : () {
+                  if (widget.currentTool is! Eraser) {
+                    widget.setTool(Eraser());
+                  }
+                  _openEraserBubble();
+                },
+                child: ToolbarIconButton(
+                  tooltip: t.editor.toolbar.toggleEraser,
+                  selected: widget.currentTool is Eraser,
+                  enabled: !widget.readOnly,
+                  onPressed: toggleEraser,
+                  padding: buttonPadding,
+                  child: const FaIcon(FontAwesomeIcons.eraser, size: 16),
+                ),
               ),
               ToolbarIconButton(
                 tooltip: t.editor.toolbar.photo,
@@ -582,4 +596,4 @@ class _ToolbarState extends State<Toolbar> {
   }
 }
 
-enum ToolOptions { hide, pen, highlighter, pencil, eraser, select }
+enum ToolOptions { hide, pen, highlighter, pencil, select }
