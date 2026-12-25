@@ -26,6 +26,7 @@ import 'package:saber/components/canvas/canvas_image.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/components/canvas/save_indicator.dart';
 import 'package:saber/components/editor/eraser_cursor_overlay.dart';
+import 'package:saber/components/editor/floating_pomodoro_overlay.dart';
 import 'package:saber/components/editor/html_import_dialog.dart';
 import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
@@ -49,6 +50,7 @@ import 'package:saber/data/editor/editor_history.dart';
 import 'package:saber/data/editor/html_import_helper.dart';
 import 'package:saber/data/editor/note_outline.dart';
 import 'package:saber/data/editor/page.dart';
+import 'package:saber/data/editor/pomodoro_controller.dart';
 import 'package:saber/data/editor/saber_plugin.dart';
 import 'package:saber/data/extensions/change_notifier_extensions.dart';
 import 'package:saber/data/extensions/matrix4_extensions.dart';
@@ -269,6 +271,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       _jsPluginChannel.setMethodCallHandler(_handlePluginMethodCall);
     }
+    PomodoroController.instance.onCompleted = _onPomodoroCompleted;
 
     _initAsync();
     _assignKeybindings();
@@ -304,24 +307,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         );
       }
     } else if (action == 'addBookmark') {
-      final label = (args['label'] as String?)?.trim();
-      final targetPage = _visibleCenterTarget().pageIndex;
-      coreInfo.outline.add(
-        NoteOutlineNode(
-          id: NoteOutlineUtils.nextId('plugin'),
-          title: (label != null && label.isNotEmpty) ? label : '插件书签',
-          targetPageIndex: targetPage,
-          source: NoteOutlineSource.user,
-          colorValue: 0xFF2563EB,
-        ),
-      );
-      setState(() {});
-      autosaveAfterDelay();
-      ToastBubble.show(
-        context,
-        message: '已添加书签到第 ${targetPage + 1} 页',
-        icon: Icons.bookmark_add_outlined,
-      );
+      _addPluginBookmark(args['label'] as String?);
     } else if (action == 'toast') {
       final message = args['message'] as String? ?? '';
       if (message.isNotEmpty) {
@@ -331,15 +317,57 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     return null;
   }
 
+  void _addPluginBookmark(String? rawLabel) {
+    final label = rawLabel?.trim();
+    final targetPage = _visibleCenterTarget().pageIndex;
+    coreInfo.outline.add(
+      NoteOutlineNode(
+        id: NoteOutlineUtils.nextId('plugin'),
+        title: (label != null && label.isNotEmpty) ? label : '插件书签',
+        targetPageIndex: targetPage,
+        source: NoteOutlineSource.user,
+        colorValue: 0xFF2563EB,
+      ),
+    );
+    setState(() {});
+    autosaveAfterDelay();
+    ToastBubble.show(
+      context,
+      message: '已添加书签到第 ${targetPage + 1} 页',
+      icon: Icons.bookmark_add_outlined,
+    );
+  }
+
+  void _onPomodoroCompleted() {
+    if (!mounted) return;
+    ToastBubble.show(
+      context,
+      message: '本轮专注完成！已自动记入专注记录',
+      icon: Icons.emoji_events_outlined,
+      duration: const Duration(milliseconds: 2800),
+    );
+  }
+
+  void _openFloatingPomodoro() {
+    PomodoroController.instance.setActiveNoteLabel(
+      widget.customTitle ?? coreInfo.fileName,
+    );
+    PomodoroController.instance.open(expanded: true);
+  }
+
   Future<void> _openPluginCenter() async {
-    if (!Platform.isAndroid) {
-      ToastBubble.show(context, message: '当前仅 Android 端支持 JS 插件');
-      return;
-    }
+    PomodoroController.instance.setActiveNoteLabel(
+      widget.customTitle ?? coreInfo.fileName,
+    );
     await showDialog<void>(
       context: context,
       builder: (_) => PluginCenterDialog(
+        onOpenPomodoro: _openFloatingPomodoro,
         onRunPlugin: (SaberPlugin plugin) async {
+          if (!Platform.isAndroid) {
+            ToastBubble.show(context, message: '当前仅 Android 端支持 JS 插件');
+            return;
+          }
           await _jsPluginChannel.invokeMethod('openPluginDialog', {
             'title': plugin.name,
             'html': plugin.html,
@@ -2775,6 +2803,10 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             body,
             EraserCursorOverlay(cursorListenable: _eraserCursor),
             ShapePreviewOverlay(previewListenable: _shapePreview),
+            FloatingPomodoroOverlay(
+              controller: PomodoroController.instance,
+              onAddBookmark: _addPluginBookmark,
+            ),
             if (_isCapturingRegion)
               RegionCaptureOverlay(
                 onCapture: _handleRegionCapture,
@@ -3737,6 +3769,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   void dispose() {
     if (Platform.isAndroid) {
       _jsPluginChannel.setMethodCallHandler(null);
+    }
+    if (PomodoroController.instance.onCompleted == _onPomodoroCompleted) {
+      PomodoroController.instance.onCompleted = null;
     }
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_cleanUpAsync());

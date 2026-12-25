@@ -266,6 +266,11 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final pomodoroRecordsJson = PlainStow(
+    'pomodoroRecordsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final lastLaserColor = PlainStow(
     'lastLaserColor',
     Colors.red.toARGB32(),

@@ -46,6 +46,7 @@ jobs:
             lib/data/editor/html_import_helper.dart \
             lib/data/editor/saber_pack.dart \
             lib/data/editor/saber_plugin.dart \
+            lib/data/editor/pomodoro_controller.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
             lib/data/tools/laser_pointer.dart \
@@ -64,6 +65,7 @@ jobs:
             lib/components/editor/custom_shape_template_dialog.dart \
             lib/components/editor/saber_pack_dialog.dart \
             lib/components/editor/plugin_center_dialog.dart \
+            lib/components/editor/floating_pomodoro_overlay.dart \
             lib/components/editor/shape_preview_overlay.dart \
             lib/components/editor/toast_bubble.dart \
             lib/data/prefs.dart \
@@ -93,6 +95,7 @@ jobs:
             test/tools_laser_pointer_test.dart \
             test/smart_shape_recognizer_test.dart \
             test/saber_pack_test.dart \
+            test/pomodoro_controller_test.dart \
             test/stylus_test.dart
 
       - name: Build arm64 APK

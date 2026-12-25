@@ -339,7 +339,7 @@ class MainActivity : FlutterActivity() {
 
         val dialog = Dialog(this).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
-            setCanceledOnTouchOutside(true)
+            setCanceledOnTouchOutside(false)
         }
         val webView = WebView(this).apply {
             settings.javaScriptEnabled = true

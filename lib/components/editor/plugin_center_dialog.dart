@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/editor/toast_bubble.dart';
+import 'package:saber/data/editor/pomodoro_controller.dart';
 import 'package:saber/data/editor/saber_plugin.dart';
 import 'package:saber/data/prefs.dart';
 
@@ -11,9 +12,11 @@ class PluginCenterDialog extends StatefulWidget {
   const new({
     super.key,
     required this.onRunPlugin,
+    this.onOpenPomodoro,
   });
 
   final Future<void> Function(SaberPlugin plugin) onRunPlugin;
+  final VoidCallback? onOpenPomodoro;
 
   @override
   State<PluginCenterDialog> createState() => _PluginCenterDialogState();
@@ -71,24 +74,143 @@ class _PluginCenterDialogState extends State<PluginCenterDialog> {
     }
   }
 
+  Widget _buildPomodoroCard(BuildContext context) {
+    final colorScheme = ColorScheme.of(context);
+    final ctrl = PomodoroController.instance;
+    return ListenableBuilder(
+      listenable: ctrl,
+      builder: (context, _) {
+        final stats = ctrl.stats();
+        final mins = ctrl.remaining.inMinutes
+            .remainder(60)
+            .toString()
+            .padLeft(2, '0');
+        final secs = ctrl.remaining.inSeconds
+            .remainder(60)
+            .toString()
+            .padLeft(2, '0');
+        final subtitle = ctrl.running
+            ? '运行中 $mins:$secs · 今日已学 ${stats.todayMinutes} 分钟'
+            : '可拖动悬浮 · 点开放大设置 · 自动记录专注时长（今日 ${stats.todayMinutes}m）';
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                colorScheme.primaryContainer.withValues(alpha: 0.72),
+                colorScheme.secondaryContainer.withValues(alpha: 0.55),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: colorScheme.primary.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.timer_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          '悬浮番茄钟',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '内置 · 含记录',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(context);
+                  widget.onOpenPomodoro?.call();
+                },
+                child: Text(ctrl.visible ? '展开' : '打开'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
     return AlertDialog(
-      title: const Text('插件中心（JS 沙盒）'),
+      title: const Text('插件中心'),
       content: SizedBox(
-        width: 360,
-        height: 360,
+        width: 372,
+        height: 410,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.onOpenPomodoro != null) _buildPomodoroCard(context),
             Text(
-              '导入单个 .html 插件即可扩展新功能（函数绘图 / 表格生成 / 番茄钟等），无需重编 APK。',
+              'JS 沙盒扩展（导入单个 .html 即可新增功能，无需重编 APK）：',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Expanded(
               child: _plugins.isEmpty
                   ? Center(
