@@ -1,8 +1,11 @@
 package com.adilhanney.saber
 
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Intent
 import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -10,11 +13,15 @@ import android.os.Looper
 import android.print.PdfPrint
 import android.print.PrintAttributes
 import android.provider.OpenableColumns
+import android.view.ViewGroup
+import android.view.Window
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -27,10 +34,13 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val HTML_CHANNEL = "com.adilhanney.saber/html_to_pdf"
         private const val INCOMING_FILE_CHANNEL = "com.adilhanney.saber/incoming_file"
+        private const val JS_PLUGIN_CHANNEL = "com.adilhanney.saber/js_plugin"
     }
 
     private var activeWebView: WebView? = null
+    private var activePluginDialog: Dialog? = null
     private var incomingFileChannel: MethodChannel? = null
+    private var jsPluginChannel: MethodChannel? = null
     private var pendingIncomingFile: Map<String, String>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -68,6 +78,29 @@ class MainActivity : FlutterActivity() {
                     val pending = pendingIncomingFile
                     pendingIncomingFile = null
                     result.success(pending)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+
+        jsPluginChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            JS_PLUGIN_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "openPluginDialog") {
+                    val title = call.argument<String>("title") ?: "插件"
+                    val html = call.argument<String>("html") ?: ""
+                    mainHandler.post {
+                        openPluginDialog(title, html)
+                        result.success(true)
+                    }
+                } else if (call.method == "closePluginDialog") {
+                    mainHandler.post {
+                        dismissPluginDialog()
+                        result.success(true)
+                    }
                 } else {
                     result.notImplemented()
                 }
@@ -297,6 +330,175 @@ class MainActivity : FlutterActivity() {
         return safe
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openPluginDialog(title: String, html: String) {
+        dismissPluginDialog()
+
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setCanceledOnTouchOutside(true)
+        }
+        val webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            settings.allowUniversalAccessFromFileURLs = false
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    view?.evaluateJavascript(
+                        """
+                        window.SaberAPI = window.SaberAPI || {
+                          insertImage: function(dataUrl, w, h) {
+                            SaberPluginBridge.insertImage(String(dataUrl || ''), Number(w || 0), Number(h || 0));
+                          },
+                          addBookmark: function(label) {
+                            SaberPluginBridge.addBookmark(String(label || '插件书签'));
+                          },
+                          toast: function(msg) {
+                            SaberPluginBridge.toast(String(msg || ''));
+                          },
+                          close: function() {
+                            SaberPluginBridge.close();
+                          }
+                        };
+                        """.trimIndent(),
+                        null
+                    )
+                }
+            }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun insertImage(dataUrl: String, width: Double, height: Double) {
+                        mainHandler.post {
+                            jsPluginChannel?.invokeMethod(
+                                "pluginAction",
+                                mapOf(
+                                    "action" to "insertImage",
+                                    "dataUrl" to dataUrl,
+                                    "width" to width,
+                                    "height" to height,
+                                )
+                            )
+                            dismissPluginDialog()
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun addBookmark(label: String) {
+                        mainHandler.post {
+                            jsPluginChannel?.invokeMethod(
+                                "pluginAction",
+                                mapOf("action" to "addBookmark", "label" to label)
+                            )
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun toast(message: String) {
+                        mainHandler.post {
+                            jsPluginChannel?.invokeMethod(
+                                "pluginAction",
+                                mapOf("action" to "toast", "message" to message)
+                            )
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun close() {
+                        mainHandler.post { dismissPluginDialog() }
+                    }
+                },
+                "SaberPluginBridge"
+            )
+        }
+
+        val header = TextView(this).apply {
+            text = title
+            textSize = 16f
+            setTextColor(Color.parseColor("#1E293B"))
+            setPadding(36, 26, 36, 18)
+            setBackgroundColor(Color.parseColor("#F1F5F9"))
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            addView(
+                header,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+            )
+            addView(
+                webView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (resources.displayMetrics.heightPixels * 0.68).toInt(),
+                )
+            )
+        }
+
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.WHITE))
+            val width = (resources.displayMetrics.widthPixels * 0.86).toInt()
+                .coerceAtMost(1400)
+            setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.setOnDismissListener {
+            try {
+                webView.stopLoading()
+                webView.removeJavascriptInterface("SaberPluginBridge")
+                webView.destroy()
+            } catch (_: Exception) {
+            }
+            if (activePluginDialog === dialog) activePluginDialog = null
+        }
+
+        activePluginDialog = dialog
+        dialog.show()
+        val bridgeScript = """
+            <script>
+            window.SaberAPI = window.SaberAPI || {
+              insertImage: function(dataUrl, w, h) {
+                SaberPluginBridge.insertImage(String(dataUrl || ''), Number(w || 0), Number(h || 0));
+              },
+              addBookmark: function(label) {
+                SaberPluginBridge.addBookmark(String(label || '插件书签'));
+              },
+              toast: function(msg) {
+                SaberPluginBridge.toast(String(msg || ''));
+              },
+              close: function() {
+                SaberPluginBridge.close();
+              }
+            };
+            </script>
+        """.trimIndent()
+        val injectedHtml = if (html.contains("<head>", ignoreCase = true)) {
+            html.replaceFirst(Regex("<head>", RegexOption.IGNORE_CASE), "<head>$bridgeScript")
+        } else {
+            bridgeScript + html
+        }
+        webView.loadDataWithBaseURL("https://saber.local/", injectedHtml, "text/html", "UTF-8", null)
+    }
+
+    private fun dismissPluginDialog() {
+        val dlg = activePluginDialog ?: return
+        activePluginDialog = null
+        try {
+            dlg.dismiss()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun cleanupWebView() {
         val view = activeWebView ?: return
         activeWebView = null
@@ -309,6 +511,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        dismissPluginDialog()
         cleanupWebView()
         super.onDestroy()
     }

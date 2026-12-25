@@ -29,6 +29,7 @@ import 'package:saber/components/editor/eraser_cursor_overlay.dart';
 import 'package:saber/components/editor/html_import_dialog.dart';
 import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
+import 'package:saber/components/editor/plugin_center_dialog.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/editor/region_capture_overlay.dart';
 import 'package:saber/components/editor/saber_pack_dialog.dart';
@@ -48,6 +49,7 @@ import 'package:saber/data/editor/editor_history.dart';
 import 'package:saber/data/editor/html_import_helper.dart';
 import 'package:saber/data/editor/note_outline.dart';
 import 'package:saber/data/editor/page.dart';
+import 'package:saber/data/editor/saber_plugin.dart';
 import 'package:saber/data/extensions/change_notifier_extensions.dart';
 import 'package:saber/data/extensions/matrix4_extensions.dart';
 import 'package:saber/data/file_manager/file_manager.dart';
@@ -256,15 +258,95 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     }
   }
 
+  static const _jsPluginChannel = MethodChannel(
+    'com.adilhanney.saber/js_plugin',
+  );
+
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
     DynamicMaterialApp.addFullscreenListener(_setState);
+    if (Platform.isAndroid) {
+      _jsPluginChannel.setMethodCallHandler(_handlePluginMethodCall);
+    }
 
     _initAsync();
     _assignKeybindings();
 
     super.initState();
+  }
+
+  Future<dynamic> _handlePluginMethodCall(MethodCall call) async {
+    if (call.method != 'pluginAction' || !mounted) return null;
+    final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? const {};
+    final action = args['action'] as String?;
+
+    if (action == 'insertImage') {
+      final dataUrl = args['dataUrl'] as String? ?? '';
+      final commaIdx = dataUrl.indexOf(',');
+      final b64 = commaIdx != -1 ? dataUrl.substring(commaIdx + 1) : dataUrl;
+      if (b64.isEmpty) return null;
+      final bytes = base64Decode(b64);
+      final w = (args['width'] as num?)?.toDouble() ?? 0;
+      final h = (args['height'] as num?)?.toDouble() ?? 0;
+      final target = _visibleCenterTarget();
+      await _pickPhotos(
+        [_PhotoInfo(bytes, '.png')],
+        target.pageIndex,
+        target.localCenter,
+        (w > 10 && h > 10) ? Size(w, h) : null,
+      );
+      if (mounted) {
+        ToastBubble.show(
+          context,
+          message: '插件已插入图片到第 ${target.pageIndex + 1} 页',
+          icon: Icons.widgets_outlined,
+        );
+      }
+    } else if (action == 'addBookmark') {
+      final label = (args['label'] as String?)?.trim();
+      final targetPage = _visibleCenterTarget().pageIndex;
+      coreInfo.outline.add(
+        NoteOutlineNode(
+          id: NoteOutlineUtils.nextId('plugin'),
+          title: (label != null && label.isNotEmpty) ? label : '插件书签',
+          targetPageIndex: targetPage,
+          source: NoteOutlineSource.user,
+          colorValue: 0xFF2563EB,
+        ),
+      );
+      setState(() {});
+      autosaveAfterDelay();
+      ToastBubble.show(
+        context,
+        message: '已添加书签到第 ${targetPage + 1} 页',
+        icon: Icons.bookmark_add_outlined,
+      );
+    } else if (action == 'toast') {
+      final message = args['message'] as String? ?? '';
+      if (message.isNotEmpty) {
+        ToastBubble.show(context, message: message, icon: Icons.info_outline);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openPluginCenter() async {
+    if (!Platform.isAndroid) {
+      ToastBubble.show(context, message: '当前仅 Android 端支持 JS 插件');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => PluginCenterDialog(
+        onRunPlugin: (SaberPlugin plugin) async {
+          await _jsPluginChannel.invokeMethod('openPluginDialog', {
+            'title': plugin.name,
+            'html': plugin.html,
+          });
+        },
+      ),
+    );
   }
 
   @override
@@ -2973,6 +3055,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         );
       },
       onImportBackgroundTemplate: _importBackgroundTemplate,
+      onOpenPluginCenter: _openPluginCenter,
     );
   }
 
@@ -3646,6 +3729,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    if (Platform.isAndroid) {
+      _jsPluginChannel.setMethodCallHandler(null);
+    }
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_cleanUpAsync());
 

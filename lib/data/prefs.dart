@@ -256,6 +256,11 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final installedPluginsJson = PlainStow(
+    'installedPluginsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final lastLaserColor = PlainStow(
     'lastLaserColor',
     Colors.red.toARGB32(),

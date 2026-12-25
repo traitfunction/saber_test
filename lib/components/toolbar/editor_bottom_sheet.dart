@@ -37,6 +37,7 @@ class EditorBottomSheet extends StatefulWidget {
     this.onCustomizeAppBar,
     this.onOpenSaberPack,
     this.onImportBackgroundTemplate,
+    this.onOpenPluginCenter,
   });
 
   final bool invert;
@@ -61,6 +62,7 @@ class EditorBottomSheet extends StatefulWidget {
   final VoidCallback? onCustomizeAppBar;
   final VoidCallback? onOpenSaberPack;
   final VoidCallback? onImportBackgroundTemplate;
+  final VoidCallback? onOpenPluginCenter;
 
   @override
   State<EditorBottomSheet> createState() => _EditorBottomSheetState();
@@ -485,6 +487,15 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                     onPressed: () {
                       Navigator.pop(context);
                       widget.onImportBackgroundTemplate?.call();
+                    },
+                  ),
+                if (widget.onOpenPluginCenter != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.widgets_outlined),
+                    label: const Text('插件中心'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onOpenPluginCenter?.call();
                     },
                   ),
               ],
