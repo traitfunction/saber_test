@@ -237,6 +237,11 @@ class const App({super.key}) extends StatefulWidget {
   });
   static final _router = GoRouter(
     initialLocation: initialLocation,
+    onException: (context, state, router) {
+      // Never crash on raw Android content:// or file:// URIs forwarded by OS.
+      log.warning('GoRouter ignored unknown location: ${state.uri}');
+      router.go(initialLocation);
+    },
     routes: <GoRoute>[
       GoRoute(path: '/', redirect: (context, state) => initialLocation),
       GoRoute(
@@ -266,9 +271,29 @@ class const App({super.key}) extends StatefulWidget {
     ],
   );
 
+  static const _incomingFileChannel = MethodChannel(
+    'com.adilhanney.saber/incoming_file',
+  );
+  static String? _lastOpenedKey;
+  static DateTime? _lastOpenedAt;
+
   static void openFile(SharedFile file) async {
     final filePath = file.value;
     if (file.type != SharedMediaType.FILE || filePath == null) return;
+
+    // Deduplicate when both MainActivity MethodChannel and flutter_sharing_intent
+    // emit the same QQ/WeChat content:// file within a few seconds.
+    final dedupeKey = p.basename(filePath).toLowerCase();
+    final now = DateTime.now();
+    if (_lastOpenedKey == dedupeKey &&
+        _lastOpenedAt != null &&
+        now.difference(_lastOpenedAt!) < const Duration(seconds: 4)) {
+      log.fine('openFile: skipped duplicate event for $dedupeKey');
+      return;
+    }
+    _lastOpenedKey = dedupeKey;
+    _lastOpenedAt = now;
+
     log.info('Opening file: (${file.type}) $filePath');
 
     var extension = p.extension(filePath).toLowerCase();
@@ -363,6 +388,29 @@ class _AppState extends State<App> {
           App.log.warning('setupSharingIntent: Stream error: $e', e, st);
         },
       );
+    }
+
+    if (Platform.isAndroid) {
+      App._incomingFileChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onIncomingFile') {
+          final map = call.arguments as Map?;
+          final path = map?['path'] as String?;
+          if (path != null && path.isNotEmpty) {
+            App.openFile(SharedFile(value: path, type: SharedMediaType.FILE));
+          }
+        }
+      });
+      App._incomingFileChannel
+          .invokeMapMethod<String, dynamic>('consumePendingFile')
+          .then((map) {
+            final path = map?['path'] as String?;
+            if (path != null && path.isNotEmpty) {
+              App.openFile(SharedFile(value: path, type: SharedMediaType.FILE));
+            }
+          })
+          .catchError((Object e) {
+            App.log.fine('consumePendingFile ignored: $e');
+          });
     }
   }
 

@@ -1,12 +1,15 @@
 package com.adilhanney.saber
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.print.PdfPrint
 import android.print.PrintAttributes
+import android.provider.OpenableColumns
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -17,14 +20,18 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val HTML_CHANNEL = "com.adilhanney.saber/html_to_pdf"
+        private const val INCOMING_FILE_CHANNEL = "com.adilhanney.saber/incoming_file"
     }
 
     private var activeWebView: WebView? = null
+    private var incomingFileChannel: MethodChannel? = null
+    private var pendingIncomingFile: Map<String, String>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,10 +46,33 @@ class MainActivity : FlutterActivity() {
 
         val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
         windowInsetsController.isAppearanceLightNavigationBars = true
+
+        handleIncomingFileIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingFileIntent(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        incomingFileChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            INCOMING_FILE_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "consumePendingFile") {
+                    val pending = pendingIncomingFile
+                    pendingIncomingFile = null
+                    result.success(pending)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HTML_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -182,6 +212,89 @@ class MainActivity : FlutterActivity() {
 
         val resolvedBase = if (baseUrl.isNullOrBlank()) "about:blank" else baseUrl
         webView.loadDataWithBaseURL(resolvedBase, htmlContent, "text/html", "UTF-8", null)
+    }
+
+    private fun handleIncomingFileIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        val uri: Uri? = when (action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        }
+        if (uri == null) return
+        val scheme = uri.scheme?.lowercase() ?: return
+        if (scheme != "content" && scheme != "file") return
+
+        val mimeType = intent.type ?: contentResolver.getType(uri) ?: ""
+        Thread {
+            try {
+                val displayName = resolveDisplayName(uri, mimeType)
+                val incomingDir = File(cacheDir, "incoming").apply { mkdirs() }
+                val targetFile = File(incomingDir, displayName)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: return@Thread
+
+                if (!targetFile.exists() || targetFile.length() == 0L) return@Thread
+                val payload = mapOf(
+                    "path" to targetFile.absolutePath,
+                    "mimeType" to mimeType,
+                    "name" to displayName,
+                )
+                mainHandler.post {
+                    val channel = incomingFileChannel
+                    if (channel != null) {
+                        channel.invokeMethod("onIncomingFile", payload)
+                    } else {
+                        pendingIncomingFile = payload
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
+    private fun resolveDisplayName(uri: Uri, mimeType: String): String {
+        var name: String? = null
+        if (uri.scheme == "content") {
+            try {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) name = cursor.getString(idx)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (name.isNullOrBlank()) {
+            name = uri.lastPathSegment?.substringAfterLast('/')
+        }
+        var safe = (name ?: "imported_${System.currentTimeMillis()}")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+        if (safe.isEmpty()) safe = "imported_${System.currentTimeMillis()}"
+
+        val lower = safe.lowercase()
+        val hasKnownExt = lower.endsWith(".pdf") ||
+            lower.endsWith(".html") ||
+            lower.endsWith(".htm") ||
+            lower.endsWith(".sbn") ||
+            lower.endsWith(".sbn2") ||
+            lower.endsWith(".sba")
+        if (!hasKnownExt) {
+            when {
+                mimeType.contains("pdf", ignoreCase = true) -> safe += ".pdf"
+                mimeType.contains("html", ignoreCase = true) -> safe += ".html"
+            }
+        }
+        return safe
     }
 
     private fun cleanupWebView() {
