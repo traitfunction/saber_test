@@ -49,6 +49,7 @@ jobs:
             lib/components/canvas/_stroke.dart \
             lib/components/canvas/image/editor_image.dart \
             lib/components/canvas/page_layout_calculator.dart \
+            lib/components/editor/eraser_cursor_overlay.dart \
             lib/components/editor/html_import_dialog.dart \
             lib/components/editor/outline_sheet.dart \
             lib/components/editor/pdf_link_notification.dart \

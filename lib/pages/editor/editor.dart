@@ -23,6 +23,7 @@ import 'package:saber/components/canvas/canvas_gesture_detector.dart';
 import 'package:saber/components/canvas/canvas_image.dart';
 import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/components/canvas/save_indicator.dart';
+import 'package:saber/components/editor/eraser_cursor_overlay.dart';
 import 'package:saber/components/editor/html_import_dialog.dart';
 import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
@@ -148,6 +149,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   /// Dynamic velocity-scaled eraser tracking.
   DateTime? _lastEraserEventAt;
   double _smoothedEraserSpeed = 0;
+  final _eraserCursor = ValueNotifier<EraserCursorState?>(null);
+  final _bodyStackKey = GlobalKey();
 
   /// Region screenshot capture overlay state.
   var _isCapturingRegion = false;
@@ -760,6 +763,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       _lastEraserEventAt = DateTime.now();
       _smoothedEraserSpeed = 0;
       final eraser = currentTool as Eraser;
+      _updateEraserCursor(details.focalPoint, eraser.size);
       if (stows.eraserPartialMode.value) {
         final res = eraser.splitStrokesPartially(position, page.strokes);
         if (res.removed.isNotEmpty) {
@@ -831,6 +835,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         speedPxPerSec: _smoothedEraserSpeed,
         enabled: stows.eraserSpeedScaling.value,
       );
+      _updateEraserCursor(details.focalPoint, dynamicSize);
       if (stows.eraserPartialMode.value) {
         final res = eraser.splitStrokesPartially(
           position,
@@ -1010,6 +1015,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       } else if (currentTool is Eraser) {
         _lastEraserEventAt = null;
         _smoothedEraserSpeed = 0;
+        _eraserCursor.value = null;
         final eraser = currentTool as Eraser;
         final partial = eraser.onPartialDragEnd();
         final erased = eraser.onDragEnd();
@@ -1099,6 +1105,54 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
   void onHoveringEnd() {
     isHovering = false;
+    _eraserCursor.value = null;
+  }
+
+  void _updateEraserCursor(Offset globalPos, double pageRadius) {
+    final stackBox = _bodyStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || !stackBox.hasSize) return;
+    final scale = _transformationController.value.approxScale;
+    _eraserCursor.value = EraserCursorState(
+      localPosition: stackBox.globalToLocal(globalPos),
+      radius: pageRadius * scale,
+    );
+  }
+
+  void _handleHoverPosition(Offset globalPos) {
+    if (currentTool is Eraser) {
+      _updateEraserCursor(globalPos, (currentTool as Eraser).size);
+    } else if (_eraserCursor.value != null) {
+      _eraserCursor.value = null;
+    }
+  }
+
+  Future<void> _handleQuickTap(Offset globalPos, PointerDeviceKind kind) async {
+    // Allow instant finger taps (or stylus taps in read-only mode) on PDF
+    // internal links without interfering with S Pen handwriting.
+    if (kind == .stylus && !coreInfo.readOnly) return;
+
+    final pageIndex = onWhichPageIsFocalPoint(globalPos);
+    if (pageIndex == null) return;
+    final page = coreInfo.pages[pageIndex];
+    final bg = page.backgroundImage;
+    final renderBox = page.renderBox;
+    if (bg is! PdfEditorImage || renderBox == null) return;
+
+    final links = await bg.ensureLinksLoaded();
+    if (links.isEmpty || !mounted) return;
+
+    final localPos = renderBox.globalToLocal(globalPos);
+    final hit = bg.hitTestLink(localPos, page.size);
+    final destPage = hit?.dest?.pageNumber;
+    if (destPage == null || destPage < 1) return;
+
+    _handlePdfLinkJump(
+      PdfLinkJumpNotification(
+        targetPdfPageNumber: destPage,
+        pdfSourceKey: bg.pdfFile?.path ?? 'inline_pdf_${bg.id}.pdf',
+        sourcePageIndex: pageIndex,
+      ),
+    );
   }
 
   void onStylusButtonChanged(bool buttonIsPressed) {
@@ -1887,6 +1941,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       isTextEditing: () => currentTool == Tool.textEditing,
       scrollAxis: stows.editorScrollAxis.value,
       onAppendPage: _appendNewPageAndScroll,
+      onQuickTap: _handleQuickTap,
+      onHoverPosition: _handleHoverPosition,
       placeholderPageBuilder: (BuildContext context, int pageIndex) {
         return Canvas(
           path: coreInfo.filePath,
@@ -2260,8 +2316,10 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
                 ],
               ),
         body: Stack(
+          key: _bodyStackKey,
           children: [
             body,
+            EraserCursorOverlay(cursorListenable: _eraserCursor),
             if (_isCapturingRegion)
               RegionCaptureOverlay(
                 onCapture: _handleRegionCapture,
@@ -2442,25 +2500,32 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   }
 
   Future<void> _handleRegionCapture(
-    Rect globalRect,
+    RegionCaptureSelection selection,
     RegionCaptureAction action,
   ) async {
     try {
-      final targetPageIndex =
-          onWhichPageIsFocalPoint(globalRect.center) ?? currentPageIndex;
+      final globalRect = selection.globalRect;
+      final targetPageIndex = selection.mode == RegionCaptureMode.fullPage
+          ? currentPageIndex
+          : (onWhichPageIsFocalPoint(globalRect.center) ?? currentPageIndex);
       final page = coreInfo.pages[targetPageIndex];
       final renderBox = page.renderBox;
       if (renderBox == null) {
         throw StateError('页面尚未完成渲染，请稍后再试');
       }
 
-      final localTopLeft = renderBox.globalToLocal(globalRect.topLeft);
-      final localBottomRight = renderBox.globalToLocal(globalRect.bottomRight);
-      final cropLeft = localTopLeft.dx.clamp(0.0, page.size.width);
-      final cropTop = localTopLeft.dy.clamp(0.0, page.size.height);
-      final cropRight = localBottomRight.dx.clamp(0.0, page.size.width);
-      final cropBottom = localBottomRight.dy.clamp(0.0, page.size.height);
-      final cropRect = Rect.fromLTRB(cropLeft, cropTop, cropRight, cropBottom);
+      final Rect cropRect;
+      if (selection.mode == RegionCaptureMode.fullPage) {
+        cropRect = Offset.zero & page.size;
+      } else {
+        final localTopLeft = renderBox.globalToLocal(globalRect.topLeft);
+        final localBottomRight = renderBox.globalToLocal(globalRect.bottomRight);
+        final cropLeft = localTopLeft.dx.clamp(0.0, page.size.width);
+        final cropTop = localTopLeft.dy.clamp(0.0, page.size.height);
+        final cropRight = localBottomRight.dx.clamp(0.0, page.size.width);
+        final cropBottom = localBottomRight.dy.clamp(0.0, page.size.height);
+        cropRect = Rect.fromLTRB(cropLeft, cropTop, cropRight, cropBottom);
+      }
       if (cropRect.width < 4 || cropRect.height < 4) {
         throw StateError('选区未落在页面内');
       }
@@ -2484,6 +2549,17 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
+      if (selection.mode == RegionCaptureMode.lasso &&
+          selection.globalLassoPoints.length >= 3) {
+        final clipPts = selection.globalLassoPoints.map((gp) {
+          final lp = renderBox.globalToLocal(gp);
+          return Offset(
+            (lp.dx - cropRect.left) * pixelRatio,
+            (lp.dy - cropRect.top) * pixelRatio,
+          );
+        }).toList();
+        canvas.clipPath(ui.Path()..addPolygon(clipPts, true));
+      }
       canvas.drawImageRect(
         fullImage,
         srcRect,
@@ -2908,6 +2984,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     _watchServerTimer?.cancel();
     _lastSeenPointerCountTimer?.cancel();
     _jumpBackHideTimer?.cancel();
+    _eraserCursor.dispose();
 
     _removeKeybindings();
 

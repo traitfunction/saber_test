@@ -146,6 +146,57 @@ class PdfEditorImage extends EditorImage {
     }
   }
 
+  Future<List<PdfLink>> ensureLinksLoaded() async {
+    if (_pdfLinks.value.isNotEmpty) return _pdfLinks.value;
+    await _loadLinksSafely();
+    return _pdfLinks.value;
+  }
+
+  /// Hit-tests a page-local point ([localPos] inside [renderedPageSize]) against
+  /// loaded PDF link annotations, accounting for [backgroundFit] and PDF's
+  /// bottom-left Y-up coordinate system.
+  PdfLink? hitTestLink(Offset localPos, Size renderedPageSize) {
+    final doc = _pdfDocument.value;
+    final links = _pdfLinks.value;
+    if (doc == null || links.isEmpty) return null;
+    if (pdfPage < 0 || pdfPage >= doc.pages.length) return null;
+
+    final pageObj = doc.pages[pdfPage];
+    final pageW = pageObj.width;
+    final pageH = pageObj.height;
+    if (pageW <= 0 || pageH <= 0) return null;
+
+    // Match the BoxFit used when rendering PdfPageView inside the EditorPage.
+    final fitted = applyBoxFit(backgroundFit, Size(pageW, pageH), renderedPageSize);
+    final dstSize = fitted.destination;
+    final dstOffset = Offset(
+      (renderedPageSize.width - dstSize.width) / 2,
+      (renderedPageSize.height - dstSize.height) / 2,
+    );
+    final dstRect = dstOffset & dstSize;
+    if (!dstRect.contains(localPos)) return null;
+
+    final nx = (localPos.dx - dstRect.left) / dstRect.width;
+    final ny = (localPos.dy - dstRect.top) / dstRect.height;
+
+    final pdfX = nx * pageW;
+    final pdfY = (1.0 - ny) * pageH;
+
+    for (final link in links) {
+      if (link.dest?.pageNumber == null || link.dest!.pageNumber < 1) continue;
+      for (final r in link.rects) {
+        final left = min(r.left, r.right);
+        final right = max(r.left, r.right);
+        final bottom = min(r.bottom, r.top);
+        final top = max(r.bottom, r.top);
+        if (pdfX >= left && pdfX <= right && pdfY >= bottom && pdfY <= top) {
+          return link;
+        }
+      }
+    }
+    return null;
+  }
+
   Future<void> _loadLinksSafely() async {
     final doc = _pdfDocument.value;
     if (doc == null) return;
@@ -198,74 +249,11 @@ class PdfEditorImage extends EditorImage {
         }
         return InvertWidget(
           invert: invert,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              PdfPageView(
-                document: pdfDocument,
-                // [PdfPageView.pageNumber] starts at 1 not 0
-                pageNumber: pdfPage + 1,
-                decoration: const BoxDecoration(),
-              ),
-              if (!isThumbnail)
-                ValueListenableBuilder<List<PdfLink>>(
-                  valueListenable: _pdfLinks,
-                  builder: (context, links, _) {
-                    if (links.isEmpty) return const SizedBox.shrink();
-                    final pageObj = pdfDocument.pages[pdfPage];
-                    final pageW = pageObj.width;
-                    final pageH = pageObj.height;
-                    if (pageW <= 0 || pageH <= 0) {
-                      return const SizedBox.shrink();
-                    }
-                    final sourceKey =
-                        pdfFile?.path ?? 'inline_pdf_$id.pdf';
-                    return LayoutBuilder(
-                      builder: (context, constraints) {
-                        final w = constraints.maxWidth;
-                        final h = constraints.maxHeight;
-                        if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
-                          return const SizedBox.shrink();
-                        }
-                        final children = <Widget>[];
-                        for (final link in links) {
-                          final destPage = link.dest?.pageNumber;
-                          if (destPage == null || destPage < 1) continue;
-                          for (final r in link.rects) {
-                            // PDF coordinates have origin at bottom-left (Y up);
-                            // Flutter has origin at top-left (Y down).
-                            final left = (r.left / pageW) * w;
-                            final width = ((r.right - r.left).abs() / pageW) * w;
-                            final top = ((pageH - r.top) / pageH) * h;
-                            final height = ((r.top - r.bottom).abs() / pageH) * h;
-                            if (width <= 1 || height <= 1) continue;
-                            children.add(
-                              Positioned(
-                                left: left,
-                                top: top,
-                                width: width,
-                                height: height,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onTap: () {
-                                    PdfLinkJumpNotification(
-                                      targetPdfPageNumber: destPage,
-                                      pdfSourceKey: sourceKey,
-                                      sourcePageIndex: pageIndex,
-                                    ).dispatch(context);
-                                  },
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                        return Stack(children: children);
-                      },
-                    );
-                  },
-                ),
-            ],
+          child: PdfPageView(
+            document: pdfDocument,
+            // [PdfPageView.pageNumber] starts at 1 not 0
+            pageNumber: pdfPage + 1,
+            decoration: const BoxDecoration(),
           ),
         );
       },

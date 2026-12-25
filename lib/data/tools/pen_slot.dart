@@ -8,28 +8,50 @@ import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 import 'package:sbn/tool_id.dart';
 
-/// An independent pen preset slot with its own tool type, color, size, and
-/// pressure toggle (like Noteshelf / Goodnotes favorite pen slots).
+/// Backward-compatible brush style presets stored inside a [PenSlot].
+/// All presets map cleanly to Saber's existing [ToolId]s so `.sbn2`/`.sba`
+/// files remain 100% compatible with upstream Saber.
+enum PenBrushPreset {
+  fountain('钢笔', ToolId.fountainPen, Icons.edit),
+  ballpoint('圆珠笔', ToolId.ballpointPen, Icons.create_outlined),
+  brush('秀丽笔', ToolId.fountainPen, Icons.brush_outlined),
+  fineLiner('细线笔', ToolId.ballpointPen, Icons.horizontal_rule),
+  shape('图形笔', ToolId.shapePen, Icons.interests_outlined),
+  pencil('铅笔', ToolId.pencil, Icons.draw_outlined),
+  highlighter('荧光笔', ToolId.highlighter, Icons.border_color_outlined);
+
+  const new(this.label, this.baseToolId, this.icon);
+
+  final String label;
+  final ToolId baseToolId;
+  final IconData icon;
+
+  bool get isHighlighter => this == highlighter;
+}
+
+/// An independent pen preset slot with its own brush style, color, size, and
+/// pressure toggle (all configured inside its own floating bubble).
 class PenSlot {
   new({
     required this.id,
-    required this.toolId,
+    required this.brush,
     required this.colorValue,
     required this.size,
     required this.pressureEnabled,
   });
 
   final String id;
-  ToolId toolId;
+  PenBrushPreset brush;
   int colorValue;
   double size;
   bool pressureEnabled;
 
+  ToolId get toolId => brush.baseToolId;
   Color get color => Color(colorValue);
 
   PenSlot copy() => PenSlot(
     id: id,
-    toolId: toolId,
+    brush: brush,
     colorValue: colorValue,
     size: size,
     pressureEnabled: pressureEnabled,
@@ -37,42 +59,60 @@ class PenSlot {
 
   /// Builds a live [Pen] instance from this slot's independent properties.
   Pen toPen() {
-    switch (toolId) {
-      case ToolId.fountainPen:
+    switch (brush) {
+      case PenBrushPreset.fountain:
         return Pen.fountainPen()
           ..color = color
           ..pressureEnabled = pressureEnabled
           ..options = Pen.fountainPenOptions.copyWith(size: size);
-      case ToolId.ballpointPen:
+      case PenBrushPreset.ballpoint:
         return Pen.ballpointPen()
           ..color = color
           ..pressureEnabled = pressureEnabled
           ..options = Pen.ballpointPenOptions.copyWith(size: size);
-      case ToolId.shapePen:
+      case PenBrushPreset.brush:
+        return Pen.fountainPen()
+          ..color = color
+          ..pressureEnabled = true
+          ..options = Pen.fountainPenOptions.copyWith(
+            size: size,
+            thinning: 0.78,
+            smoothing: 0.65,
+            streamline: 0.55,
+            start: StrokeEndOptions.start(taperEnabled: true, customTaper: 0.8),
+            end: StrokeEndOptions.end(taperEnabled: true, customTaper: 1.0),
+          );
+      case PenBrushPreset.fineLiner:
+        return Pen.ballpointPen()
+          ..color = color
+          ..pressureEnabled = false
+          ..options = Pen.ballpointPenOptions.copyWith(
+            size: size,
+            thinning: 0.0,
+            smoothing: 0.4,
+            streamline: 0.45,
+          );
+      case PenBrushPreset.shape:
         return ShapePen()
           ..color = color
           ..pressureEnabled = pressureEnabled
           ..options = Pen.shapePenOptions.copyWith(size: size);
-      case ToolId.highlighter:
-        return Highlighter()
-          ..color = color.withAlpha(Highlighter.alpha)
-          ..pressureEnabled = false
-          ..options = Pen.highlighterOptions.copyWith(size: size);
-      case ToolId.pencil:
+      case PenBrushPreset.pencil:
         return Pencil()
           ..color = color
           ..pressureEnabled = pressureEnabled
           ..options = Pen.pencilOptions.copyWith(size: size);
-      default:
-        return Pen.fountainPen()
-          ..color = color
-          ..pressureEnabled = pressureEnabled
-          ..options = Pen.fountainPenOptions.copyWith(size: size);
+      case PenBrushPreset.highlighter:
+        return Highlighter()
+          ..color = color.withAlpha(Highlighter.alpha)
+          ..pressureEnabled = false
+          ..options = Pen.highlighterOptions.copyWith(size: size);
     }
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
+    'b': brush.name,
     'ty': toolId.name,
     'c': colorValue,
     's': size,
@@ -80,48 +120,72 @@ class PenSlot {
   };
 
   factory fromJson(Map<String, dynamic> json) {
-    final toolName = json['ty'] as String?;
-    final toolId = ToolId.values.firstWhere(
-      (t) => t.name == toolName,
-      orElse: () => ToolId.fountainPen,
-    );
+    final brushName = json['b'] as String?;
+    PenBrushPreset? brush;
+    if (brushName != null) {
+      for (final b in PenBrushPreset.values) {
+        if (b.name == brushName) {
+          brush = b;
+          break;
+        }
+      }
+    }
+    if (brush == null) {
+      final toolName = json['ty'] as String?;
+      brush = switch (toolName) {
+        'ballpointPen' => PenBrushPreset.ballpoint,
+        'shapePen' => PenBrushPreset.shape,
+        'pencil' => PenBrushPreset.pencil,
+        'highlighter' => PenBrushPreset.highlighter,
+        _ => PenBrushPreset.fountain,
+      };
+    }
+
     return PenSlot(
-      id: (json['id'] as String?) ?? 'slot_${DateTime.now().microsecondsSinceEpoch}',
-      toolId: toolId,
+      id: (json['id'] as String?) ??
+          'slot_${DateTime.now().microsecondsSinceEpoch}',
+      brush: brush,
       colorValue: (json['c'] as num?)?.toInt() ?? 0xFF1A1A1A,
       size: ((json['s'] as num?)?.toDouble() ?? 4.0).clamp(1.0, 100.0),
-      pressureEnabled: json['p'] as bool? ?? toolId == ToolId.fountainPen,
+      pressureEnabled: json['p'] as bool? ?? brush == PenBrushPreset.fountain,
     );
   }
 
   static List<PenSlot> defaults() => <PenSlot>[
     PenSlot(
       id: 'slot_black',
-      toolId: ToolId.fountainPen,
+      brush: PenBrushPreset.fountain,
       colorValue: 0xFF1A1A1A,
       size: 4.0,
       pressureEnabled: true,
     ),
     PenSlot(
       id: 'slot_red',
-      toolId: ToolId.ballpointPen,
+      brush: PenBrushPreset.ballpoint,
       colorValue: 0xFFD93025,
       size: 3.5,
       pressureEnabled: false,
     ),
     PenSlot(
       id: 'slot_blue',
-      toolId: ToolId.ballpointPen,
+      brush: PenBrushPreset.brush,
       colorValue: 0xFF1A73E8,
-      size: 3.5,
-      pressureEnabled: false,
+      size: 5.5,
+      pressureEnabled: true,
     ),
     PenSlot(
       id: 'slot_highlight',
-      toolId: ToolId.highlighter,
+      brush: PenBrushPreset.highlighter,
       colorValue: Colors.yellow.withAlpha(Highlighter.alpha).toARGB32(),
       size: 36.0,
       pressureEnabled: false,
+    ),
+    PenSlot(
+      id: 'slot_pencil',
+      brush: PenBrushPreset.pencil,
+      colorValue: 0xFF3C4043,
+      size: 5.0,
+      pressureEnabled: true,
     ),
   ];
 
@@ -144,8 +208,4 @@ class PenSlot {
       return defaults();
     }
   }
-}
-
-extension StrokeOptionsSizeHelper on StrokeOptions {
-  double get clampedPenSize => size.clamp(1.0, 100.0);
 }

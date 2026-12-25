@@ -39,6 +39,8 @@ class CanvasGestureDetector extends StatefulWidget {
     required this.isTextEditing,
     this.scrollAxis = Axis.vertical,
     this.onAppendPage,
+    this.onQuickTap,
+    this.onHoverPosition,
     TransformationController? transformationController,
   }) : _transformationController =
            transformationController ?? TransformationController();
@@ -71,6 +73,8 @@ class CanvasGestureDetector extends StatefulWidget {
   final bool Function() isTextEditing;
   final Axis scrollAxis;
   final VoidCallback? onAppendPage;
+  final void Function(Offset globalPosition, PointerDeviceKind kind)? onQuickTap;
+  final void Function(Offset globalPosition)? onHoverPosition;
 
   late final TransformationController _transformationController;
 
@@ -448,7 +452,14 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
     );
   }
 
+  final _pointerDownPos = <int, Offset>{};
+  final _pointerDownTime = <int, DateTime>{};
+
   void _listenerPointerEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _pointerDownPos[event.pointer] = event.position;
+      _pointerDownTime[event.pointer] = DateTime.now();
+    }
     final isStylus =
         event.kind == PointerDeviceKind.stylus ||
         event.kind == PointerDeviceKind.invertedStylus;
@@ -496,6 +507,7 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
       widget.onHoveringEnd();
     } else {
       widget.onHovering();
+      widget.onHoverPosition?.call(event.position);
     }
 
     _detectStylusButton(event, phase: 'hover');
@@ -511,6 +523,15 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
   }
 
   void _listenerPointerUpEvent(PointerEvent event) {
+    final downPos = _pointerDownPos.remove(event.pointer);
+    final downTime = _pointerDownTime.remove(event.pointer);
+    if (downPos != null && downTime != null) {
+      final moved = (event.position - downPos).distance;
+      final elapsed = DateTime.now().difference(downTime);
+      if (moved < 12.0 && elapsed.inMilliseconds < 350) {
+        widget.onQuickTap?.call(event.position, event.kind);
+      }
+    }
     widget.updatePointerData(event.kind, null);
     final stillHeld =
         event.kind == .stylus &&
@@ -523,6 +544,8 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
   }
 
   void _listenerPointerCancelEvent(PointerCancelEvent event) {
+    _pointerDownPos.remove(event.pointer);
+    _pointerDownTime.remove(event.pointer);
     widget.updatePointerData(event.kind, null);
     _logSpen('cancel', event, false);
     if (stylusButtonWasPressed) {

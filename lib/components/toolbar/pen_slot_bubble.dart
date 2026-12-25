@@ -1,10 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/pen_slot.dart';
-import 'package:sbn/tool_id.dart';
 
-/// Floating bubble content for independently configuring a [PenSlot]'s tool
-/// type, color, stroke size, and pressure sensitivity.
+/// Floating bubble content for independently configuring a [PenSlot]'s brush
+/// style, color, stroke size, and pressure sensitivity right inside its bubble.
 class PenSlotBubble extends StatefulWidget {
   const new({
     super.key,
@@ -26,23 +25,17 @@ class PenSlotBubble extends StatefulWidget {
 class _PenSlotBubbleState extends State<PenSlotBubble> {
   static const _presetColors = <int>[
     0xFF1A1A1A, // Black
-    0xFF5F6368, // Dark Gray
+    0xFF3C4043, // Charcoal
+    0xFF757575, // Gray
     0xFFD93025, // Red
+    0xFFE91E63, // Pink
     0xFFE37400, // Orange
+    0xFFFFEB3B, // Yellow
     0xFF188038, // Green
+    0xFF009688, // Teal
     0xFF1A73E8, // Blue
+    0xFF3F51B5, // Indigo
     0xFF7B1FA2, // Purple
-    0xFFFFEB3B, // Highlight Yellow
-    0xFF80DEEA, // Highlight Cyan
-    0xFFF48FB1, // Highlight Pink
-  ];
-
-  static const _supportedTools = <(ToolId id, String label)>[
-    (ToolId.fountainPen, '钢笔'),
-    (ToolId.ballpointPen, '圆珠笔'),
-    (ToolId.shapePen, '图形笔'),
-    (ToolId.highlighter, '荧光笔'),
-    (ToolId.pencil, '铅笔'),
   ];
 
   void _emit() => widget.onChanged(widget.slot);
@@ -50,11 +43,11 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
   @override
   Widget build(BuildContext context) {
     final slot = widget.slot;
-    final isHighlighter = slot.toolId == ToolId.highlighter;
+    final isHighlighter = slot.brush.isHighlighter;
     final minSize = isHighlighter ? 10.0 : 1.0;
-    final maxSize = isHighlighter ? 80.0 : 25.0;
+    final maxSize = isHighlighter ? 80.0 : 28.0;
     final clampedSize = slot.size.clamp(minSize, maxSize);
-    final previewDiameter = (clampedSize * (isHighlighter ? 0.5 : 1.4)).clamp(
+    final previewDiameter = (clampedSize * (isHighlighter ? 0.45 : 1.35)).clamp(
       6.0,
       28.0,
     );
@@ -67,21 +60,34 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            for (final item in _supportedTools)
+            for (final brush in PenBrushPreset.values)
               ChoiceChip(
-                label: Text(item.$2),
+                avatar: Icon(brush.icon, size: 15),
+                label: Text(brush.label),
                 visualDensity: VisualDensity.compact,
-                selected: slot.toolId == item.$1,
+                selected: slot.brush == brush,
                 onSelected: (_) => setState(() {
-                  slot.toolId = item.$1;
-                  if (item.$1 == ToolId.highlighter) {
-                    slot.size = slot.size.clamp(12.0, 80.0);
+                  slot.brush = brush;
+                  if (brush.isHighlighter) {
+                    slot.size = slot.size.clamp(16.0, 80.0);
                     slot.pressureEnabled = false;
                     slot.colorValue = Color(
                       slot.colorValue,
                     ).withAlpha(Highlighter.alpha).toARGB32();
+                  } else if (brush == PenBrushPreset.fineLiner) {
+                    slot.size = slot.size.clamp(1.0, 4.0);
+                    slot.pressureEnabled = false;
+                    slot.colorValue = Color(
+                      slot.colorValue,
+                    ).withAlpha(0xFF).toARGB32();
+                  } else if (brush == PenBrushPreset.brush) {
+                    slot.size = slot.size.clamp(3.0, 28.0);
+                    slot.pressureEnabled = true;
+                    slot.colorValue = Color(
+                      slot.colorValue,
+                    ).withAlpha(0xFF).toARGB32();
                   } else {
-                    slot.size = slot.size.clamp(1.0, 25.0);
+                    slot.size = slot.size.clamp(1.0, 28.0);
                     slot.colorValue = Color(
                       slot.colorValue,
                     ).withAlpha(0xFF).toARGB32();
@@ -112,8 +118,8 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
                     }),
                     borderRadius: BorderRadius.circular(16),
                     child: Container(
-                      width: 28,
-                      height: 28,
+                      width: 26,
+                      height: 26,
                       decoration: BoxDecoration(
                         color: Color(rawColor).withAlpha(0xFF),
                         shape: BoxShape.circle,
@@ -153,7 +159,7 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
                 value: clampedSize,
                 min: minSize,
                 max: maxSize,
-                divisions: isHighlighter ? 35 : 24,
+                divisions: isHighlighter ? 35 : 27,
                 onChanged: (v) => setState(() {
                   slot.size = v;
                   _emit();
@@ -161,7 +167,7 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
               ),
             ),
             SizedBox(
-              width: 28,
+              width: 30,
               child: Text(
                 clampedSize.toStringAsFixed(clampedSize < 10 ? 1 : 0),
                 textAlign: TextAlign.end,
@@ -171,7 +177,7 @@ class _PenSlotBubbleState extends State<PenSlotBubble> {
         ),
         Row(
           children: [
-            if (!isHighlighter)
+            if (!isHighlighter && slot.brush != PenBrushPreset.fineLiner)
               Expanded(
                 child: CheckboxListTile(
                   dense: true,
