@@ -20,8 +20,8 @@ class EraserModal extends StatefulWidget {
       context: context,
       anchorContext: anchorContext,
       maxWidth: 276,
-      estimatedHeight: 120,
-      contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      estimatedHeight: 162,
+      contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
       builder: (_) => EraserModal(onEraserChanged: onEraserChanged),
     );
   }
@@ -112,6 +112,15 @@ class _EraserModalState extends State<EraserModal> {
               ),
             ),
           ],
+        ),
+        SwitchListTile.adaptive(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          value: stows.eraserSpeedScaling.value,
+          title: const Text('速度感应放大（越快越大）'),
+          onChanged: (v) => setState(() {
+            stows.eraserSpeedScaling.value = v;
+          }),
         ),
       ],
     );

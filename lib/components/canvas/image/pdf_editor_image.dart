@@ -12,6 +12,7 @@ class PdfEditorImage extends EditorImage {
   final File? pdfFile;
 
   final _pdfDocument = ValueNotifier<PdfDocument?>(null);
+  final _pdfLinks = ValueNotifier<List<PdfLink>>(const []);
 
   static final log = Logger('PdfEditorImage');
 
@@ -140,6 +141,23 @@ class PdfEditorImage extends EditorImage {
       pdfBytes: pdfBytes,
     );
     await _pdfDocument.value!.pages[pdfPage].ensureLoaded();
+    if (!isThumbnail) {
+      unawaited(_loadLinksSafely());
+    }
+  }
+
+  Future<void> _loadLinksSafely() async {
+    final doc = _pdfDocument.value;
+    if (doc == null) return;
+    if (pdfPage < 0 || pdfPage >= doc.pages.length) return;
+    try {
+      final links = await doc.pages[pdfPage].loadLinks();
+      if (links.isNotEmpty) {
+        _pdfLinks.value = links;
+      }
+    } catch (e) {
+      log.fine('Failed to load PDF links on page $pdfPage: $e');
+    }
   }
 
   @override
@@ -180,11 +198,74 @@ class PdfEditorImage extends EditorImage {
         }
         return InvertWidget(
           invert: invert,
-          child: PdfPageView(
-            document: pdfDocument,
-            // [PdfPageView.pageNumber] starts at 1 not 0
-            pageNumber: pdfPage + 1,
-            decoration: const BoxDecoration(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              PdfPageView(
+                document: pdfDocument,
+                // [PdfPageView.pageNumber] starts at 1 not 0
+                pageNumber: pdfPage + 1,
+                decoration: const BoxDecoration(),
+              ),
+              if (!isThumbnail)
+                ValueListenableBuilder<List<PdfLink>>(
+                  valueListenable: _pdfLinks,
+                  builder: (context, links, _) {
+                    if (links.isEmpty) return const SizedBox.shrink();
+                    final pageObj = pdfDocument.pages[pdfPage];
+                    final pageW = pageObj.width;
+                    final pageH = pageObj.height;
+                    if (pageW <= 0 || pageH <= 0) {
+                      return const SizedBox.shrink();
+                    }
+                    final sourceKey =
+                        pdfFile?.path ?? 'inline_pdf_$id.pdf';
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final w = constraints.maxWidth;
+                        final h = constraints.maxHeight;
+                        if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+                          return const SizedBox.shrink();
+                        }
+                        final children = <Widget>[];
+                        for (final link in links) {
+                          final destPage = link.dest?.pageNumber;
+                          if (destPage == null || destPage < 1) continue;
+                          for (final r in link.rects) {
+                            // PDF coordinates have origin at bottom-left (Y up);
+                            // Flutter has origin at top-left (Y down).
+                            final left = (r.left / pageW) * w;
+                            final width = ((r.right - r.left).abs() / pageW) * w;
+                            final top = ((pageH - r.top) / pageH) * h;
+                            final height = ((r.top - r.bottom).abs() / pageH) * h;
+                            if (width <= 1 || height <= 1) continue;
+                            children.add(
+                              Positioned(
+                                left: left,
+                                top: top,
+                                width: width,
+                                height: height,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onTap: () {
+                                    PdfLinkJumpNotification(
+                                      targetPdfPageNumber: destPage,
+                                      pdfSourceKey: sourceKey,
+                                      sourcePageIndex: pageIndex,
+                                    ).dispatch(context);
+                                  },
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                        return Stack(children: children);
+                      },
+                    );
+                  },
+                ),
+            ],
           ),
         );
       },
@@ -216,6 +297,7 @@ class PdfEditorImage extends EditorImage {
   void dispose() {
     pdfBytes = null;
     _pdfDocument.dispose();
+    _pdfLinks.dispose();
     super.dispose();
   }
 }

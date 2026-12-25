@@ -201,6 +201,16 @@ class Stows {
     18.0,
     volatile: !_isOnMainIsolate,
   );
+  final eraserSpeedScaling = PlainStow(
+    'eraserSpeedScaling',
+    true,
+    volatile: !_isOnMainIsolate,
+  );
+  final penSlotsJson = PlainStow(
+    'penSlotsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final spenButtonMode = PlainStow(
     'spenButtonMode',
     SpenButtonMode.holdEraser,

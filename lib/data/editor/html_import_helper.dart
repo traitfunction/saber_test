@@ -49,8 +49,20 @@ abstract final class HtmlImportHelper {
         : '';
 
     return '''
+@font-face {
+  font-family: "SaberMath";
+  src: url("file:///android_asset/fonts/NotoSansMath-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
 @page {
   margin: ${options.marginPreset.pageMargin};
+}
+
+math, math * {
+  font-family: "SaberMath", "Noto Sans Math", "STIX Two Math", "Cambria Math", math !important;
 }
 
 @media print {
@@ -62,6 +74,10 @@ abstract final class HtmlImportHelper {
   h1, h2, h3, h4 {
     break-after: avoid !important;
     page-break-after: avoid !important;
+  }
+  .task, .step, .zone, .notice, .danger {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }$avoidBreakCss
 }
 ''';
@@ -107,6 +123,9 @@ abstract final class HtmlImportHelper {
   }
   var timer = setTimeout(emit, 4500);
   var waits = [];
+  if (document.fonts && document.fonts.load) {
+    waits.push(document.fonts.load('16px SaberMath').catch(function() {}));
+  }
   if (document.fonts && document.fonts.ready) {
     waits.push(document.fonts.ready.catch(function() {}));
   }

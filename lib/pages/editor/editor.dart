@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:collapsible/collapsible.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -24,7 +25,9 @@ import 'package:saber/components/canvas/image/editor_image.dart';
 import 'package:saber/components/canvas/save_indicator.dart';
 import 'package:saber/components/editor/html_import_dialog.dart';
 import 'package:saber/components/editor/outline_sheet.dart';
+import 'package:saber/components/editor/pdf_link_notification.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
+import 'package:saber/components/editor/region_capture_overlay.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/dynamic_material_app.dart';
@@ -141,6 +144,13 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   final _jumpBackStack = <_JumpLocation>[];
   Timer? _jumpBackHideTimer;
   var _showJumpBackPill = false;
+
+  /// Dynamic velocity-scaled eraser tracking.
+  DateTime? _lastEraserEventAt;
+  double _smoothedEraserSpeed = 0;
+
+  /// Region screenshot capture overlay state.
+  var _isCapturingRegion = false;
 
   var history = EditorHistory();
 
@@ -747,6 +757,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         currentPressure,
       );
     } else if (currentTool is Eraser) {
+      _lastEraserEventAt = DateTime.now();
+      _smoothedEraserSpeed = 0;
       final eraser = currentTool as Eraser;
       if (stows.eraserPartialMode.value) {
         final res = eraser.splitStrokesPartially(position, page.strokes);
@@ -804,8 +816,27 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       page.redrawStrokes();
     } else if (currentTool is Eraser) {
       final eraser = currentTool as Eraser;
+      final now = DateTime.now();
+      final lastAt = _lastEraserEventAt;
+      _lastEraserEventAt = now;
+      if (lastAt != null) {
+        final dtSec = now.difference(lastAt).inMicroseconds / 1e6;
+        if (dtSec > 0.001 && dtSec < 0.5) {
+          final instantSpeed = offset.distance / dtSec;
+          _smoothedEraserSpeed = _smoothedEraserSpeed * 0.6 + instantSpeed * 0.4;
+        }
+      }
+      final dynamicSize = computeDynamicEraserSize(
+        baseSize: eraser.size,
+        speedPxPerSec: _smoothedEraserSpeed,
+        enabled: stows.eraserSpeedScaling.value,
+      );
       if (stows.eraserPartialMode.value) {
-        final res = eraser.splitStrokesPartially(position, page.strokes);
+        final res = eraser.splitStrokesPartially(
+          position,
+          page.strokes,
+          overrideSize: dynamicSize,
+        );
         if (res.removed.isNotEmpty) {
           for (final s in res.removed) {
             page.strokes.remove(s);
@@ -816,6 +847,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         for (final stroke in eraser.checkForOverlappingStrokes(
           position,
           page.strokes,
+          overrideSize: dynamicSize,
         )) {
           page.strokes.remove(stroke);
         }
@@ -976,6 +1008,8 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         page.insertStroke(newStroke);
         history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
       } else if (currentTool is Eraser) {
+        _lastEraserEventAt = null;
+        _smoothedEraserSpeed = 0;
         final eraser = currentTool as Eraser;
         final partial = eraser.onPartialDragEnd();
         final erased = eraser.onDragEnd();
@@ -1828,7 +1862,12 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         stows.editorToolbarAlignment.value == .left ||
         stows.editorToolbarAlignment.value == .right;
 
-    final Widget canvas = CanvasGestureDetector(
+    final Widget canvas = NotificationListener<PdfLinkJumpNotification>(
+      onNotification: (notification) {
+        _handlePdfLinkJump(notification);
+        return true;
+      },
+      child: CanvasGestureDetector(
       key: _canvasGestureDetectorKey,
       filePath: coreInfo.filePath,
       isDrawGesture: isDrawGesture,
@@ -1865,6 +1904,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         );
       },
       transformationController: _transformationController,
+      ),
     );
 
     final readonlyBanner = ReadOnlyBanner(
@@ -2130,6 +2170,13 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
                 ),
                 actions: [
                   IconButton(
+                    icon: const Icon(Icons.crop_free),
+                    tooltip: '框选截图',
+                    onPressed: () => setState(() {
+                      _isCapturingRegion = !_isCapturingRegion;
+                    }),
+                  ),
+                  IconButton(
                     icon: Icon(
                       stows.editorScrollAxis.value == Axis.vertical
                           ? Icons.swap_vert
@@ -2215,6 +2262,11 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         body: Stack(
           children: [
             body,
+            if (_isCapturingRegion)
+              RegionCaptureOverlay(
+                onCapture: _handleRegionCapture,
+                onCancel: () => setState(() => _isCapturingRegion = false),
+              ),
             if (_showJumpBackPill && _jumpBackStack.isNotEmpty)
               Positioned(
                 bottom: 84,
@@ -2374,6 +2426,119 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     );
   }
 
+  void _handlePdfLinkJump(PdfLinkJumpNotification notification) {
+    final targetPdfIndex = notification.targetPdfPageNumber - 1;
+    for (int i = 0; i < coreInfo.pages.length; i++) {
+      final bg = coreInfo.pages[i].backgroundImage;
+      if (bg is! PdfEditorImage) continue;
+      final key = bg.pdfFile?.path ?? 'inline_pdf_${bg.id}.pdf';
+      if (key == notification.pdfSourceKey && bg.pdfPage == targetPdfIndex) {
+        jumpToPage(i);
+        return;
+      }
+    }
+    final fallback = targetPdfIndex.clamp(0, coreInfo.pages.length - 1);
+    jumpToPage(fallback);
+  }
+
+  Future<void> _handleRegionCapture(
+    Rect globalRect,
+    RegionCaptureAction action,
+  ) async {
+    try {
+      final targetPageIndex =
+          onWhichPageIsFocalPoint(globalRect.center) ?? currentPageIndex;
+      final page = coreInfo.pages[targetPageIndex];
+      final renderBox = page.renderBox;
+      if (renderBox == null) {
+        throw StateError('页面尚未完成渲染，请稍后再试');
+      }
+
+      final localTopLeft = renderBox.globalToLocal(globalRect.topLeft);
+      final localBottomRight = renderBox.globalToLocal(globalRect.bottomRight);
+      final cropLeft = localTopLeft.dx.clamp(0.0, page.size.width);
+      final cropTop = localTopLeft.dy.clamp(0.0, page.size.height);
+      final cropRight = localBottomRight.dx.clamp(0.0, page.size.width);
+      final cropBottom = localBottomRight.dy.clamp(0.0, page.size.height);
+      final cropRect = Rect.fromLTRB(cropLeft, cropTop, cropRight, cropBottom);
+      if (cropRect.width < 4 || cropRect.height < 4) {
+        throw StateError('选区未落在页面内');
+      }
+
+      final pixelRatio = (2000.0 / page.size.longestSide).clamp(1.0, 2.5);
+      final fullImage = await EditorExporter.screenshotPage(
+        coreInfo: coreInfo,
+        pageIndex: targetPageIndex,
+        rasterizeAllStrokes: true,
+        pixelRatio: pixelRatio,
+      );
+
+      final srcRect = Rect.fromLTRB(
+        cropRect.left * pixelRatio,
+        cropRect.top * pixelRatio,
+        cropRect.right * pixelRatio,
+        cropRect.bottom * pixelRatio,
+      );
+      final outW = srcRect.width.round().clamp(1, 4096);
+      final outH = srcRect.height.round().clamp(1, 4096);
+
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawImageRect(
+        fullImage,
+        srcRect,
+        Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+        Paint(),
+      );
+      final picture = recorder.endRecording();
+      final cropped = await picture.toImage(outW, outH);
+      final pngData = await cropped.toByteData(format: ui.ImageByteFormat.png);
+      picture.dispose();
+      cropped.dispose();
+      fullImage.dispose();
+
+      if (pngData == null) throw StateError('PNG 编码失败');
+      final bytes = pngData.buffer.asUint8List();
+
+      if (action == RegionCaptureAction.copy) {
+        final clipboard = SystemClipboard.instance;
+        if (clipboard == null) throw StateError('系统剪贴板不可用');
+        final item = DataWriterItem()..add(Formats.png(bytes));
+        await clipboard.write([item]);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已复制截图到剪贴板')),
+          );
+        }
+      } else if (action == RegionCaptureAction.save) {
+        if (mounted) {
+          await FileManager.exportFile(
+            '${coreInfo.fileName}_crop_${DateTime.now().millisecondsSinceEpoch}.png',
+            bytes,
+            isImage: true,
+            context: context,
+          );
+        }
+      } else if (action == RegionCaptureAction.insert) {
+        await _pickPhotos([_PhotoInfo(bytes, '.png')]);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已将截图贴入当前页')),
+          );
+        }
+      }
+    } catch (e, st) {
+      log.warning('Region capture failed: $e', e, st);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('截图失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isCapturingRegion = false);
+    }
+  }
+
   void _appendNewPageAndScroll() {
     if (coreInfo.readOnly) return;
     final lastIndex = coreInfo.pages.length - 1;
@@ -2492,6 +2657,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       axis: stows.editorScrollAxis.value,
       yRatio: yRatio,
       transformationController: _transformationController,
+      ),
     );
     setState(() {});
   }
@@ -2605,6 +2771,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         autosaveAfterDelay();
       }),
       transformationController: _transformationController,
+      ),
     );
   }
 

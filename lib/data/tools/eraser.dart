@@ -24,6 +24,28 @@ double sqrDistanceToSegment(Offset p, Offset a, Offset b) {
   return sqrDistanceBetween(p, proj);
 }
 
+/// Computes a Noteshelf-style velocity-scaled eraser radius.
+///
+/// Slow erasing (`<= 250 px/s`) stays at [baseSize] for precision;
+/// fast sweeping scales smoothly up to `min(baseSize * maxScale, maxSize)`.
+double computeDynamicEraserSize({
+  required double baseSize,
+  required double speedPxPerSec,
+  required bool enabled,
+  double maxScale = 3.0,
+  double maxSize = 90.0,
+}) {
+  if (!enabled || speedPxPerSec <= 250.0) return baseSize;
+  const maxSpeed = 2400.0;
+  final normalized = ((speedPxPerSec - 250.0) / (maxSpeed - 250.0)).clamp(
+    0.0,
+    1.0,
+  );
+  final factor = 1.0 + normalized * (maxScale - 1.0);
+  final scaled = baseSize * factor;
+  return scaled.clamp(baseSize, maxSize < baseSize ? baseSize : maxSize);
+}
+
 class Eraser extends Tool {
   final double size;
   late final double sqrSize = square(size);
@@ -41,12 +63,14 @@ class Eraser extends Tool {
   /// Returns any [strokes] that are close to the given [eraserPos].
   List<Stroke> checkForOverlappingStrokes(
     Offset eraserPos,
-    List<Stroke> strokes,
-  ) {
+    List<Stroke> strokes, {
+    double? overrideSize,
+  }) {
+    final activeSqrSize = overrideSize != null ? square(overrideSize) : sqrSize;
     final List<Stroke> overlapping = [];
     for (int i = 0; i < strokes.length; i++) {
       final stroke = strokes[i];
-      if (_shouldStrokeBeErased(eraserPos, stroke, sqrSize)) {
+      if (_shouldStrokeBeErased(eraserPos, stroke, activeSqrSize)) {
         overlapping.add(stroke);
         _erased.add(stroke);
       }
@@ -55,14 +79,17 @@ class Eraser extends Tool {
   }
 
   /// Partially erases only the segments of [strokes] intersecting the circle
-  /// centered at [eraserPos] with radius [size].
+  /// centered at [eraserPos] with radius [overrideSize] (or [size]).
   ///
   /// Returns the strokes removed and newly created replacement sub-strokes.
   /// Geometric shape strokes ([CircleStroke]/[RectangleStroke]) are deleted whole.
   ({List<Stroke> removed, List<Stroke> added}) splitStrokesPartially(
     Offset eraserPos,
-    List<Stroke> strokes,
-  ) {
+    List<Stroke> strokes, {
+    double? overrideSize,
+  }) {
+    final activeSize = overrideSize ?? size;
+    final activeSqrSize = square(activeSize);
     final removed = <Stroke>[];
     final added = <Stroke>[];
 
@@ -70,14 +97,14 @@ class Eraser extends Tool {
       if (stroke.isEmpty) continue;
       final isShape = stroke is CircleStroke || stroke is RectangleStroke;
       if (isShape) {
-        if (_shouldStrokeBeErased(eraserPos, stroke, sqrSize)) {
+        if (_shouldStrokeBeErased(eraserPos, stroke, activeSqrSize)) {
           removed.add(stroke);
         }
         continue;
       }
 
       // Check centerline segments against eraser radius (+ slight stroke width allowance).
-      final effectiveRadius = size + (stroke.options.size * 0.35);
+      final effectiveRadius = activeSize + (stroke.options.size * 0.35);
       final effectiveSqr = square(effectiveRadius);
 
       final pts = stroke.rawPoints;

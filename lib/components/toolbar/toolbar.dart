@@ -15,6 +15,7 @@ import 'package:saber/components/toolbar/color_bar.dart';
 import 'package:saber/components/toolbar/eraser_modal.dart';
 import 'package:saber/components/toolbar/export_bar.dart';
 import 'package:saber/components/toolbar/pen_modal.dart';
+import 'package:saber/components/toolbar/pen_slot_bubble.dart';
 import 'package:saber/components/toolbar/selection_bar.dart';
 import 'package:saber/components/toolbar/size_picker.dart';
 import 'package:saber/components/toolbar/toolbar_bubble.dart';
@@ -27,9 +28,11 @@ import 'package:saber/data/tools/eraser.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
 import 'package:saber/data/tools/pen.dart';
+import 'package:saber/data/tools/pen_slot.dart';
 import 'package:saber/data/tools/pencil.dart';
 import 'package:saber/data/tools/select.dart';
 import 'package:saber/i18n/strings.g.dart';
+import 'package:sbn/tool_id.dart';
 
 class Toolbar extends StatefulWidget {
   const new({
@@ -98,6 +101,72 @@ class _ToolbarState extends State<Toolbar> {
   final _colorButtonKey = GlobalKey();
   final _eraserButtonKey = GlobalKey();
   final _exportButtonKey = GlobalKey();
+
+  late List<PenSlot> _penSlots = PenSlot.decodeList(stows.penSlotsJson.value);
+  String? _activeSlotId;
+  final _slotKeys = <String, GlobalKey>{};
+
+  GlobalKey _keyForSlot(String id) =>
+      _slotKeys.putIfAbsent(id, () => GlobalKey());
+
+  void _savePenSlots() {
+    stows.penSlotsJson.value = PenSlot.encodeList(_penSlots);
+  }
+
+  void _activateSlot(PenSlot slot) {
+    _activeSlotId = slot.id;
+    toolOptionsType.value = .hide;
+    widget.setTool(slot.toPen());
+    setState(() {});
+  }
+
+  void _openSlotBubble(PenSlot slot) {
+    final anchorContext = _keyForSlot(slot.id).currentContext ?? context;
+    ToolbarBubble.show(
+      context: context,
+      anchorContext: anchorContext,
+      maxWidth: 332,
+      estimatedHeight: 220,
+      builder: (bubbleContext) => PenSlotBubble(
+        slot: slot,
+        canDelete: _penSlots.length > 1,
+        onChanged: (updated) {
+          _savePenSlots();
+          if (_activeSlotId == updated.id) {
+            widget.setTool(updated.toPen());
+          }
+          if (mounted) setState(() {});
+        },
+        onDelete: () {
+          Navigator.of(bubbleContext).pop();
+          setState(() {
+            _penSlots.removeWhere((s) => s.id == slot.id);
+            _slotKeys.remove(slot.id);
+            if (_activeSlotId == slot.id) _activeSlotId = null;
+            _savePenSlots();
+          });
+        },
+      ),
+    );
+  }
+
+  void _addPenSlot() {
+    if (_penSlots.length >= 6) return;
+    final newSlot = PenSlot(
+      id: 'slot_${DateTime.now().microsecondsSinceEpoch}',
+      toolId: ToolId.ballpointPen,
+      colorValue: 0xFF188038,
+      size: 3.5,
+      pressureEnabled: false,
+    );
+    setState(() {
+      _penSlots.add(newSlot);
+      _savePenSlots();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openSlotBubble(newSlot);
+    });
+  }
 
   @override
   void initState() {
@@ -463,6 +532,80 @@ class _ToolbarState extends State<Toolbar> {
                         ),
                       ),
               ),
+              // Independent multi-pen preset slots (each keeps its own tool, color & size).
+              for (final slot in _penSlots)
+                GestureDetector(
+                  key: _keyForSlot(slot.id),
+                  onLongPress: widget.readOnly
+                      ? null
+                      : () {
+                          _activateSlot(slot);
+                          _openSlotBubble(slot);
+                        },
+                  child: Padding(
+                    padding: buttonPadding,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: widget.readOnly
+                          ? null
+                          : () {
+                              if (_activeSlotId == slot.id &&
+                                  widget.currentTool is Pen) {
+                                _openSlotBubble(slot);
+                              } else {
+                                _activateSlot(slot);
+                              }
+                            },
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _activeSlotId == slot.id &&
+                                  widget.currentTool is Pen
+                              ? colorScheme.primaryContainer
+                              : Colors.transparent,
+                          border: Border.all(
+                            color: _activeSlotId == slot.id &&
+                                    widget.currentTool is Pen
+                                ? colorScheme.primary
+                                : Colors.transparent,
+                            width: 1.8,
+                          ),
+                        ),
+                        child: Center(
+                          child: Container(
+                            width: (slot.size *
+                                    (slot.toolId == ToolId.highlighter
+                                        ? 0.35
+                                        : 2.2))
+                                .clamp(7.0, 18.0),
+                            height: (slot.size *
+                                    (slot.toolId == ToolId.highlighter
+                                        ? 0.35
+                                        : 2.2))
+                                .clamp(7.0, 18.0),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(slot.colorValue).withAlpha(
+                                slot.toolId == ToolId.highlighter ? 190 : 255,
+                              ),
+                              border: Border.all(color: Colors.black26),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_penSlots.length < 6)
+                ToolbarIconButton(
+                  tooltip: '新增独立笔槽',
+                  enabled: !widget.readOnly,
+                  onPressed: _addPenSlot,
+                  padding: buttonPadding,
+                  child: const Icon(Icons.add_circle_outline, size: 18),
+                ),
               ToolbarIconButton(
                 tooltip: t.editor.toolbar.select,
                 selected: widget.currentTool is Select,

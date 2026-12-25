@@ -45,15 +45,20 @@ jobs:
             lib/data/editor/html_import_helper.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
+            lib/data/tools/pen_slot.dart \
             lib/components/canvas/_stroke.dart \
+            lib/components/canvas/image/editor_image.dart \
             lib/components/canvas/page_layout_calculator.dart \
             lib/components/editor/html_import_dialog.dart \
             lib/components/editor/outline_sheet.dart \
+            lib/components/editor/pdf_link_notification.dart \
+            lib/components/editor/region_capture_overlay.dart \
             lib/data/prefs.dart \
             lib/data/editor/editor_core_info.dart \
             lib/components/canvas/canvas_gesture_detector.dart \
             lib/components/canvas/interactive_canvas.dart \
             lib/components/toolbar/eraser_modal.dart \
+            lib/components/toolbar/pen_slot_bubble.dart \
             lib/components/toolbar/toolbar_bubble.dart \
             lib/components/toolbar/toolbar.dart \
             lib/components/toolbar/editor_bottom_sheet.dart \
@@ -67,6 +72,7 @@ jobs:
             test/html_import_helper_test.dart \
             test/page_layout_calculator_test.dart \
             test/partial_eraser_test.dart \
+            test/dynamic_eraser_test.dart \
             test/editor_current_page_test.dart \
             test/stylus_test.dart
 
