@@ -55,12 +55,17 @@ class ShapePen extends Pen {
 
   static PresetShape activePreset = PresetShape.rectangle;
 
-  /// Lightweight shape options (expandable drawer inside the shape bubble).
+  /// Context-sensitive shape parameters (shown only for relevant shapes).
   static var dashed = false;
   static var angleSnap = true;
+  static var arrowHeadScale = 1.0; // 0.7 small, 1.0 medium, 1.45 large
+  static var rectCornerRadius = 0.0; // 0 sharp, 12 soft, 26 pill
+  static var shapeCenterGuide = false; // center cross preview for circle/oval
   static var firstQuadrantAxes = false;
   static var axisTicks = false;
   static var axisTickCount = 5;
+  /// 0 = loose (0.17), 1 = balanced (0.135), 2 = strict (0.095).
+  static var recognitionStrictness = 1;
 
   /// Extra strokes produced when matching multi-stroke custom templates,
   /// dashed outlines, or axis ticks.
@@ -197,9 +202,15 @@ class ShapePen extends Pen {
       stows.customShapeTemplatesJson.value,
     );
     final smartPts = [for (final p in rawStroke.rawPoints) Offset(p.x, p.y)];
+    final threshold = switch (recognitionStrictness) {
+      0 => 0.17,
+      2 => 0.095,
+      _ => 0.135,
+    };
     final smartMatch = SmartShapeRecognizer.recognize(
       [smartPts],
       customTemplates: customTemplates,
+      customMatchThreshold: threshold,
     );
     if (smartMatch != null) {
       final opts = _crispOptions();
@@ -369,6 +380,14 @@ class ShapePen extends Pen {
       case PresetShape.freeform:
         return const [];
       case PresetShape.rectangle:
+        if (rectCornerRadius > 0 && !dashed) {
+          final r = min(
+            rectCornerRadius,
+            min(rect.width, rect.height) * 0.45,
+          );
+          final roundedPts = _roundedRectPoints(rect, r);
+          return [poly(roundedPts)];
+        }
         if (dashed) {
           return dashedPolyline(
             [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft],
@@ -492,7 +511,7 @@ class ShapePen extends Pen {
     final len = delta.distance;
     if (len < 1) return [poly([start, end])];
     final dir = delta / len;
-    final headLen = (len * 0.24).clamp(10.0, 26.0);
+    final headLen = (len * 0.24 * arrowHeadScale).clamp(8.0, 42.0);
     const angle = 0.45;
     final wEnd1 = end - _rotate(dir, angle) * headLen;
     final wEnd2 = end - _rotate(dir, -angle) * headLen;
@@ -594,6 +613,24 @@ class ShapePen extends Pen {
       Offset(midX + openSign * r * 0.2, bottom),
       Offset(end.dx, bottom),
     ];
+  }
+
+  List<Offset> _roundedRectPoints(Rect rect, double r) {
+    const seg = 5;
+    final pts = <Offset>[];
+    void arc(Offset c, double startAngle) {
+      for (int i = 0; i <= seg; i++) {
+        final a = startAngle + (pi / 2) * (i / seg);
+        pts.add(Offset(c.dx + r * cos(a), c.dy + r * sin(a)));
+      }
+    }
+
+    arc(Offset(rect.right - r, rect.top + r), -pi / 2);
+    arc(Offset(rect.right - r, rect.bottom - r), 0);
+    arc(Offset(rect.left + r, rect.bottom - r), pi / 2);
+    arc(Offset(rect.left + r, rect.top + r), pi);
+    pts.add(pts.first);
+    return pts;
   }
 
   Offset _rotate(Offset v, double radians) {

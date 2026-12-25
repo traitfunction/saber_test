@@ -2972,7 +2972,95 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           ),
         );
       },
+      onImportBackgroundTemplate: _importBackgroundTemplate,
     );
+  }
+
+  Future<void> _importBackgroundTemplate() async {
+    if (coreInfo.readOnly) return;
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'svg'],
+    );
+    if (file == null || !mounted) return;
+    final ext = p.extension(file.path ?? file.name).toLowerCase();
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty || !mounted) return;
+
+    final applyAll = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('应用背景模板'),
+        content: Text('已选择「${file.name}」，要应用到哪一页？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('仅当前页'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('所有页面'),
+          ),
+        ],
+      ),
+    );
+    if (applyAll == null || !mounted) return;
+
+    final targetIndices = applyAll
+        ? [for (int i = 0; i < coreInfo.pages.length; i++) i]
+        : [_visibleCenterTarget().pageIndex];
+
+    for (final idx in targetIndices) {
+      final page = coreInfo.pages[idx];
+      final EditorImage bgImage = ext == '.svg'
+          ? SvgEditorImage(
+              id: coreInfo.nextImageId++,
+              svgString: utf8.decode(bytes),
+              svgFile: null,
+              pageIndex: idx,
+              pageSize: page.size,
+              backgroundFit: .fill,
+              onMoveImage: onMoveImage,
+              onDeleteImage: onDeleteImage,
+              onMiscChange: autosaveAfterDelay,
+              onLoad: () {
+                if (mounted) setState(() {});
+              },
+              assetCache: coreInfo.assetCache,
+            )
+          : PngEditorImage(
+              id: coreInfo.nextImageId++,
+              extension: ext.isEmpty ? '.png' : ext,
+              imageProvider: MemoryImage(bytes),
+              pageIndex: idx,
+              pageSize: page.size,
+              backgroundFit: .fill,
+              onMoveImage: onMoveImage,
+              onDeleteImage: onDeleteImage,
+              onMiscChange: autosaveAfterDelay,
+              onLoad: () {
+                if (mounted) setState(() {});
+              },
+              assetCache: coreInfo.assetCache,
+            );
+      page.backgroundImage = bgImage;
+    }
+
+    if (mounted) {
+      setState(() {});
+      ToastBubble.show(
+        context,
+        message: applyAll
+            ? '已应用模板到全部 ${targetIndices.length} 页'
+            : '已应用模板到第 ${targetIndices.first + 1} 页',
+        icon: Icons.wallpaper_outlined,
+      );
+    }
+    autosaveAfterDelay();
   }
 
   void _handlePdfLinkJump(PdfLinkJumpNotification notification) {

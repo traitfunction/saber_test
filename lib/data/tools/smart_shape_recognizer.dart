@@ -201,11 +201,12 @@ abstract final class SmartShapeRecognizer {
   }
 
   /// Main entry point: matches user strokes against personal templates first
-  /// (when strong match), then falls back to geometric feature recognition.
+  /// (exact stroke-count + tight threshold so loose scribbles never misfire),
+  /// then falls back to geometric feature recognition.
   static SmartShapeMatch? recognize(
     List<List<Offset>> rawStrokes, {
     List<CustomShapeTemplate> customTemplates = const [],
-    double customMatchThreshold = 0.24,
+    double customMatchThreshold = 0.135,
   }) {
     final cleaned = [
       for (final s in rawStrokes)
@@ -213,12 +214,14 @@ abstract final class SmartShapeRecognizer {
     ];
     if (cleaned.isEmpty) return null;
 
-    // 1) Try user-recorded personal `$P` templates (single or multi-stroke!).
+    // 1) Try user-recorded personal `$P` templates (require same stroke count
+    //    and tight threshold so simple strokes never falsely snap to stars/X).
     if (customTemplates.isNotEmpty) {
       final candidate = normalizeToCloud(cleaned, n: cloudSize);
       CustomShapeTemplate? best;
       double bestDist = double.infinity;
       for (final tpl in customTemplates) {
+        if (tpl.canonicalStrokes.length != cleaned.length) continue;
         final d = cloudDistance(candidate, tpl.cloud);
         if (d < bestDist) {
           bestDist = d;
@@ -227,14 +230,29 @@ abstract final class SmartShapeRecognizer {
       }
       if (best != null && bestDist <= customMatchThreshold) {
         final rect = _boundsOfAll(cleaned);
-        final w = max(1.0, rect.width);
-        final h = max(1.0, rect.height);
+        final tplBounds = _boundsOfAll(best.canonicalStrokes);
+        final tw = max(1e-4, tplBounds.width);
+        final th = max(1e-4, tplBounds.height);
+        // Preserve the template's original aspect ratio centered inside the
+        // user's drawn box so ticks/integrals/stars never look squashed.
+        final scale = min(
+          max(1.0, rect.width) / tw,
+          max(1.0, rect.height) / th,
+        );
+        final drawW = tw * scale;
+        final drawH = th * scale;
+        final offsetX = rect.center.dx - drawW / 2;
+        final offsetY = rect.center.dy - drawH / 2;
+
         final fitted = [
           for (final s in best.canonicalStrokes)
-            [
+            _densifyPolyline([
               for (final p in s)
-                Offset(rect.left + p.dx * w, rect.top + p.dy * h),
-            ],
+                Offset(
+                  offsetX + ((p.dx - tplBounds.left) / tw) * drawW,
+                  offsetY + ((p.dy - tplBounds.top) / th) * drawH,
+                ),
+            ]),
         ];
         final score = (1.0 - bestDist / 0.5).clamp(0.0, 1.0);
         return SmartShapeMatch(
@@ -254,6 +272,23 @@ abstract final class SmartShapeRecognizer {
     }
 
     return null;
+  }
+
+  /// Inserts light intermediate points along straight segments so sharp corners
+  /// stay crisp when rendered by `perfect_freehand`.
+  static List<Offset> _densifyPolyline(List<Offset> pts) {
+    if (pts.length < 2) return pts;
+    final out = <Offset>[pts.first];
+    for (int i = 0; i < pts.length - 1; i++) {
+      final a = pts[i];
+      final b = pts[i + 1];
+      final len = (b - a).distance;
+      final steps = (len / 12.0).ceil().clamp(1, 10);
+      for (int k = 1; k <= steps; k++) {
+        out.add(Offset.lerp(a, b, k / steps)!);
+      }
+    }
+    return out;
   }
 
   static SmartShapeMatch? _recognizeSingleGeometric(List<Offset> pts) {

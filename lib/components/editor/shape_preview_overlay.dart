@@ -129,11 +129,14 @@ class _ShapePreviewPainter extends CustomPainter {
             closed: true,
           );
         } else {
+          final radius = ShapePen.rectCornerRadius > 0
+              ? min(
+                  ShapePen.rectCornerRadius,
+                  min(rect.width, rect.height) * 0.45,
+                )
+              : paint.strokeWidth / 4;
           canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              rect,
-              Radius.circular(paint.strokeWidth / 4),
-            ),
+            RRect.fromRectAndRadius(rect, Radius.circular(radius)),
             paint,
           );
         }
@@ -151,6 +154,14 @@ class _ShapePreviewPainter extends CustomPainter {
         } else {
           canvas.drawCircle(center, radius, paint);
         }
+        if (ShapePen.shapeCenterGuide) {
+          final g = Paint()
+            ..color = paint.color.withValues(alpha: 0.45)
+            ..strokeWidth = 1.2;
+          canvas
+            ..drawLine(center - const Offset(8, 0), center + const Offset(8, 0), g)
+            ..drawLine(center - const Offset(0, 8), center + const Offset(0, 8), g);
+        }
       case PresetShape.oval:
         if (dashed) {
           final rx = max(1.0, rect.width / 2);
@@ -164,6 +175,15 @@ class _ShapePreviewPainter extends CustomPainter {
           ]);
         } else {
           canvas.drawOval(rect, paint);
+        }
+        if (ShapePen.shapeCenterGuide) {
+          final c = rect.center;
+          final g = Paint()
+            ..color = paint.color.withValues(alpha: 0.45)
+            ..strokeWidth = 1.2;
+          canvas
+            ..drawLine(c - const Offset(8, 0), c + const Offset(8, 0), g)
+            ..drawLine(c - const Offset(0, 8), c + const Offset(0, 8), g);
         }
       case PresetShape.triangle:
         drawPoly(
@@ -200,7 +220,7 @@ class _ShapePreviewPainter extends CustomPainter {
     drawSeg(start, end);
     if (len < 4) return;
     final dir = delta / len;
-    final head = (len * 0.24).clamp(10.0, 28.0);
+    final head = (len * 0.24 * ShapePen.arrowHeadScale).clamp(8.0, 42.0);
     const angle = 0.45;
     final c = cos(angle);
     final s = sin(angle);

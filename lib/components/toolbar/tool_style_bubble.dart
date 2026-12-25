@@ -966,140 +966,204 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
         ],
         if (widget.kind == ToolBubbleKind.shape) ...[
           const SizedBox(height: 6),
+          // Context-sensitive parameters: ONLY show options relevant to the
+          // currently selected preset shape!
           Wrap(
             spacing: 6,
-            runSpacing: 6,
+            runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              OutlinedButton.icon(
-                onPressed: _openCustomShapeLibrary,
-                icon: const Icon(Icons.draw_outlined, size: 15),
-                label: const Text('我的形状库'),
-                style: OutlinedButton.styleFrom(
+              if (ShapePen.activePreset != PresetShape.freeform) ...[
+                ChoiceChip(
+                  label: const Text('实线'),
                   visualDensity: VisualDensity.compact,
+                  showCheckmark: false,
+                  selected: !ShapePen.dashed,
+                  onSelected: (_) => setState(() => ShapePen.dashed = false),
                 ),
-              ),
-              TextButton.icon(
-                onPressed: () => setState(
-                  () => _shapeOptionsExpanded = !_shapeOptionsExpanded,
-                ),
-                icon: Icon(
-                  _shapeOptionsExpanded
-                      ? Icons.expand_less
-                      : Icons.tune_rounded,
-                  size: 16,
-                ),
-                label: Text(_shapeOptionsExpanded ? '收起参数' : '更多参数'),
-                style: TextButton.styleFrom(
+                ChoiceChip(
+                  label: const Text('虚线'),
                   visualDensity: VisualDensity.compact,
+                  showCheckmark: false,
+                  selected: ShapePen.dashed,
+                  onSelected: (_) => setState(() => ShapePen.dashed = true),
                 ),
-              ),
+              ],
+              if (ShapePen.activePreset == PresetShape.line ||
+                  ShapePen.activePreset == PresetShape.arrow ||
+                  ShapePen.activePreset == PresetShape.doubleArrow)
+                FilterChip(
+                  label: const Text('角度吸附'),
+                  visualDensity: VisualDensity.compact,
+                  selected: ShapePen.angleSnap,
+                  onSelected: (v) => setState(() => ShapePen.angleSnap = v),
+                ),
+              if (ShapePen.activePreset == PresetShape.circle ||
+                  ShapePen.activePreset == PresetShape.oval)
+                FilterChip(
+                  label: const Text('中心十字'),
+                  visualDensity: VisualDensity.compact,
+                  selected: ShapePen.shapeCenterGuide,
+                  onSelected: (v) =>
+                      setState(() => ShapePen.shapeCenterGuide = v),
+                ),
+              if (ShapePen.activePreset == PresetShape.freeform)
+                OutlinedButton.icon(
+                  onPressed: _openCustomShapeLibrary,
+                  icon: const Icon(Icons.draw_outlined, size: 15),
+                  label: const Text('我的形状库'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
             ],
           ),
-          if (_shapeOptionsExpanded) ...[
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
-                ),
-                borderRadius: BorderRadius.circular(12),
+          if (ShapePen.activePreset == PresetShape.arrow ||
+              ShapePen.activePreset == PresetShape.doubleArrow) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final (label, scale) in const [
+                  ('小箭头', 0.7),
+                  ('中箭头', 1.0),
+                  ('大箭头', 1.45),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                    selected: (ShapePen.arrowHeadScale - scale).abs() < 0.05,
+                    onSelected: (_) =>
+                        setState(() => ShapePen.arrowHeadScale = scale),
+                  ),
+              ],
+            ),
+          ],
+          if (ShapePen.activePreset == PresetShape.rectangle) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final (label, r) in const [
+                  ('直角', 0.0),
+                  ('小圆角', 12.0),
+                  ('大圆角', 26.0),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                    selected: (ShapePen.rectCornerRadius - r).abs() < 1,
+                    onSelected: (_) =>
+                        setState(() => ShapePen.rectCornerRadius = r),
+                  ),
+              ],
+            ),
+          ],
+          if (ShapePen.activePreset == PresetShape.freeform) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final (label, level) in const [
+                  ('宽松匹配', 0),
+                  ('标准匹配', 1),
+                  ('严格防误触', 2),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                    selected: ShapePen.recognitionStrictness == level,
+                    onSelected: (_) =>
+                        setState(() => ShapePen.recognitionStrictness = level),
+                  ),
+              ],
+            ),
+          ],
+          if (ShapePen.activePreset == PresetShape.coordinate) ...[
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: () => setState(
+                () => _shapeOptionsExpanded = !_shapeOptionsExpanded,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('实线'),
-                        visualDensity: VisualDensity.compact,
-                        showCheckmark: false,
-                        selected: !ShapePen.dashed,
-                        onSelected: (_) =>
-                            setState(() => ShapePen.dashed = false),
-                      ),
-                      ChoiceChip(
-                        label: const Text('虚线'),
-                        visualDensity: VisualDensity.compact,
-                        showCheckmark: false,
-                        selected: ShapePen.dashed,
-                        onSelected: (_) =>
-                            setState(() => ShapePen.dashed = true),
-                      ),
-                      FilterChip(
-                        label: const Text('角度吸附'),
-                        visualDensity: VisualDensity.compact,
-                        selected: ShapePen.angleSnap,
-                        onSelected: (v) =>
-                            setState(() => ShapePen.angleSnap = v),
-                      ),
-                    ],
+              icon: Icon(
+                _shapeOptionsExpanded ? Icons.expand_less : Icons.tune_rounded,
+                size: 16,
+              ),
+              label: Text(_shapeOptionsExpanded ? '收起坐标参数' : '坐标轴参数'),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
+            if (_shapeOptionsExpanded)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.45,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '坐标系预设（拖动方向决定箭头朝向）',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('十字四象限'),
-                        visualDensity: VisualDensity.compact,
-                        showCheckmark: false,
-                        selected: !ShapePen.firstQuadrantAxes,
-                        onSelected: (_) => setState(
-                          () => ShapePen.firstQuadrantAxes = false,
-                        ),
-                      ),
-                      ChoiceChip(
-                        label: const Text('第一象限'),
-                        visualDensity: VisualDensity.compact,
-                        showCheckmark: false,
-                        selected: ShapePen.firstQuadrantAxes,
-                        onSelected: (_) => setState(
-                          () => ShapePen.firstQuadrantAxes = true,
-                        ),
-                      ),
-                      FilterChip(
-                        label: const Text('带刻度线'),
-                        visualDensity: VisualDensity.compact,
-                        selected: ShapePen.axisTicks,
-                        onSelected: (v) =>
-                            setState(() => ShapePen.axisTicks = v),
-                      ),
-                    ],
-                  ),
-                  if (ShapePen.axisTicks)
-                    Row(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
                       children: [
-                        Text(
-                          '刻度数 ${ShapePen.axisTickCount}',
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: ShapePen.axisTickCount.toDouble(),
-                            min: 2,
-                            max: 10,
-                            divisions: 8,
-                            onChanged: (v) => setState(
-                              () => ShapePen.axisTickCount = v.round(),
-                            ),
+                        ChoiceChip(
+                          label: const Text('十字四象限'),
+                          visualDensity: VisualDensity.compact,
+                          showCheckmark: false,
+                          selected: !ShapePen.firstQuadrantAxes,
+                          onSelected: (_) => setState(
+                            () => ShapePen.firstQuadrantAxes = false,
                           ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('第一象限'),
+                          visualDensity: VisualDensity.compact,
+                          showCheckmark: false,
+                          selected: ShapePen.firstQuadrantAxes,
+                          onSelected: (_) => setState(
+                            () => ShapePen.firstQuadrantAxes = true,
+                          ),
+                        ),
+                        FilterChip(
+                          label: const Text('带刻度线'),
+                          visualDensity: VisualDensity.compact,
+                          selected: ShapePen.axisTicks,
+                          onSelected: (v) =>
+                              setState(() => ShapePen.axisTicks = v),
                         ),
                       ],
                     ),
-                ],
+                    if (ShapePen.axisTicks)
+                      Row(
+                        children: [
+                          Text(
+                            '刻度数 ${ShapePen.axisTickCount}',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: ShapePen.axisTickCount.toDouble(),
+                              min: 2,
+                              max: 10,
+                              divisions: 8,
+                              onChanged: (v) => setState(
+                                () => ShapePen.axisTickCount = v.round(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
-            ),
           ],
         ],
         if (widget.kind == ToolBubbleKind.laser) ...[
