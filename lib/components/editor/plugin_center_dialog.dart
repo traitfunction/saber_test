@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,12 +32,12 @@ class _PluginCenterDialogState extends State<PluginCenterDialog> {
   Future<void> _importHtmlPlugin() async {
     setState(() => _busy = true);
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['html', 'htm', 'json'],
-      );
-      if (file?.path == null) return;
-      final content = await File(file!.path!).readAsString();
+      // Use FileType.any + readAsBytes() for reliable Android SAF reading.
+      final file = await FilePicker.pickFile(type: FileType.any);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      var content = utf8.decode(bytes, allowMalformed: true);
+      if (content.startsWith('\uFEFF')) content = content.substring(1);
       if (content.trim().isEmpty) return;
 
       final plugin = SaberPlugin.fromHtmlFile(

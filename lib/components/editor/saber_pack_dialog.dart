@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -37,12 +36,13 @@ class _SaberPackDialogState extends State<SaberPackDialog> {
   Future<void> _importPack() async {
     setState(() => _busy = true);
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json', 'saberpack'],
-      );
-      if (file?.path == null) return;
-      final raw = await File(file!.path!).readAsString();
+      // Use FileType.any on Android because `.saberpack` has no standard
+      // MimeTypeMap entry and causes file_picker custom filters to throw.
+      final file = await FilePicker.pickFile(type: FileType.any);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      var raw = utf8.decode(bytes, allowMalformed: true);
+      if (raw.startsWith('\uFEFF')) raw = raw.substring(1);
       final pack = SaberPack.tryParse(raw);
       if (pack == null || pack.isEmpty) {
         if (mounted) {
