@@ -1166,9 +1166,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       setState(() => _pendingPaste = null);
       await _pickPhotos(
         [_PhotoInfo(pending.bytes, pending.extension)],
-        targetPageIndex: targetPage,
-        targetLocalCenter: localCenter,
-        preferredSize: pending.preferredSize,
+        targetPage,
+        localCenter,
+        pending.preferredSize,
       );
       if (mounted) {
         ToastBubble.show(
@@ -1628,8 +1628,12 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       h *= factor;
     }
     final center = localCenter ?? Offset(pageSize.width / 2, pageSize.height / 2);
-    final left = (center.dx - w / 2).clamp(0.0, max(0.0, pageSize.width - w));
-    final top = (center.dy - h / 2).clamp(0.0, max(0.0, pageSize.height - h));
+    final left = (center.dx - w / 2)
+        .clamp(0.0, max(0.0, pageSize.width - w))
+        .toDouble();
+    final top = (center.dy - h / 2)
+        .clamp(0.0, max(0.0, pageSize.height - h))
+        .toDouble();
     return Rect.fromLTWH(left, top, w, h);
   }
 
@@ -1646,10 +1650,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     if (coreInfo.readOnly) return 0;
 
     final target = _visibleCenterTarget();
-    final pageIndex = (targetPageIndex ?? target.pageIndex).clamp(
-      0,
-      max(0, coreInfo.pages.length - 1),
-    );
+    final pageIndex = (targetPageIndex ?? target.pageIndex)
+        .clamp(0, max(0, coreInfo.pages.length - 1))
+        .toInt();
     final center = targetLocalCenter ?? target.localCenter;
     final destPageSize = coreInfo.pages[pageIndex].size;
     final placementRect = _buildPlacementRect(

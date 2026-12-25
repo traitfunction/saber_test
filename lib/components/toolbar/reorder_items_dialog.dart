@@ -119,9 +119,8 @@ Future<OrderedLayout?> showReorderItemsDialog({
               Expanded(
                 child: ReorderableListView.builder(
                   itemCount: workingOrder.length,
-                  onReorder: (oldIndex, newIndex) {
+                  onReorderItem: (oldIndex, newIndex) {
                     setDialogState(() {
-                      if (newIndex > oldIndex) newIndex--;
                       final moved = workingOrder.removeAt(oldIndex);
                       workingOrder.insert(newIndex, moved);
                     });
