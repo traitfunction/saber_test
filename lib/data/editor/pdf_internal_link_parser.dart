@@ -293,7 +293,7 @@ int _findStreamKeyword(String body) {
   return -1;
 }
 
-RegExpMatch? _findNextObjHeader(String text, int start) {
+Match? _findNextObjHeader(String text, int start) {
   int searchFrom = start;
   final len = text.length;
   while (searchFrom < len) {
