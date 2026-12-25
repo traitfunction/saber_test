@@ -211,6 +211,11 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final customPenColorsJson = PlainStow(
+    'customPenColorsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final spenButtonMode = PlainStow(
     'spenButtonMode',
     SpenButtonMode.holdEraser,

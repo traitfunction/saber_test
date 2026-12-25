@@ -114,8 +114,8 @@ class _ToolbarState extends State<Toolbar> {
     ToolbarBubble.show(
       context: context,
       anchorContext: anchorContext,
-      maxWidth: 332,
-      estimatedHeight: 220,
+      maxWidth: 344,
+      estimatedHeight: 340,
       builder: (bubbleContext) => PenSlotBubble(
         slot: slot,
         canDelete: _penSlots.length > 1,
