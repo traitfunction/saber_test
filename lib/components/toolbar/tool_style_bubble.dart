@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flex_color_picker/flex_color_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:perfect_freehand/perfect_freehand.dart';
+import 'package:saber/components/toolbar/reorder_items_dialog.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
@@ -47,11 +48,13 @@ class ToolStyleBubble extends StatefulWidget {
     required this.kind,
     required this.onPenChanged,
     required this.onUiUpdated,
+    this.onClearLaser,
   });
 
   final ToolBubbleKind kind;
   final void Function(Pen pen) onPenChanged;
   final VoidCallback onUiUpdated;
+  final VoidCallback? onClearLaser;
 
   @override
   State<ToolStyleBubble> createState() => _ToolStyleBubbleState();
@@ -131,9 +134,159 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
     ]),
   ];
 
-  late var _activePalette = widget.kind == ToolBubbleKind.highlighter ? 2 : 0;
+  late List<_PaletteGroup> _orderedPalettes = _loadOrderedPalettes();
+  late String _activePaletteName =
+      widget.kind == ToolBubbleKind.highlighter ? '斑马淡彩' : _orderedPalettes.first.name;
   late List<int> _customColors = _loadCustomColors();
   String? _selectedPresetOverride;
+
+  List<_PaletteGroup> _loadOrderedPalettes() {
+    final layout = parseOrderedLayout(
+      stows.paletteOrderJson.value,
+      _palettes.map((p) => p.name).toList(),
+    );
+    final byName = {for (final p in _palettes) p.name: p};
+    return [for (final name in layout.order) byName[name]!];
+  }
+
+  void _savePaletteOrder() {
+    stows.paletteOrderJson.value = encodeOrderedLayout(
+      OrderedLayout(
+        order: _orderedPalettes.map((p) => p.name).toList(),
+        hidden: const {},
+      ),
+    );
+  }
+
+  Future<void> _openPaletteOrderDialog() async {
+    final result = await showReorderItemsDialog(
+      context: context,
+      title: '调整预设色盘顺序',
+      hintText: '拖动左侧手柄即可调整显示顺序',
+      defaultOrder: _palettes.map((p) => p.name).toList(),
+      items: [
+        for (final g in _orderedPalettes)
+          ReorderableItemSpec(
+            id: g.name,
+            label: g.name,
+            preview: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  for (final c in g.colors.take(6))
+                    Container(
+                      width: 12,
+                      height: 12,
+                      margin: const EdgeInsets.only(right: 4),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(c),
+                        border: Border.all(color: Colors.black12, width: 0.6),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+    if (result == null || !mounted) return;
+    final byName = {for (final p in _palettes) p.name: p};
+    setState(() {
+      _orderedPalettes = [for (final name in result.order) byName[name]!];
+      _savePaletteOrder();
+    });
+  }
+
+  List<_StylePreset> _applyStylePresetOrder(List<_StylePreset> rawPresets) {
+    if (rawPresets.length < 2) return rawPresets;
+    final defaultIds = rawPresets.map((p) => p.label).toList();
+    String toolRaw = '';
+    final allRaw = stows.stylePresetOrderJson.value;
+    if (allRaw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(allRaw);
+        if (decoded is Map && decoded[widget.kind.name] is List) {
+          toolRaw = jsonEncode(decoded[widget.kind.name]);
+        }
+      } catch (_) {}
+    }
+    final layout = parseOrderedLayout(toolRaw, defaultIds);
+    final byLabel = {for (final p in rawPresets) p.label: p};
+    return [for (final label in layout.order) byLabel[label]!];
+  }
+
+  Future<void> _openStylePresetOrderDialog(
+    List<_StylePreset> orderedPresets,
+    List<_StylePreset> defaultPresets,
+  ) async {
+    final result = await showReorderItemsDialog(
+      context: context,
+      title: '调整笔刷预设顺序',
+      hintText: '拖动调整该工具内笔刷先后顺序',
+      defaultOrder: defaultPresets.map((p) => p.label).toList(),
+      items: [
+        for (final p in orderedPresets)
+          ReorderableItemSpec(id: p.label, label: p.label, icon: p.icon),
+      ],
+    );
+    if (result == null || !mounted) return;
+    final map = <String, dynamic>{};
+    final existing = stows.stylePresetOrderJson.value;
+    if (existing.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(existing);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            map[entry.key.toString()] = entry.value;
+          }
+        }
+      } catch (_) {}
+    }
+    map[widget.kind.name] = result.order;
+    setState(() {
+      stows.stylePresetOrderJson.value = jsonEncode(map);
+    });
+  }
+
+  Future<void> _openCustomColorsOrderDialog() async {
+    if (_customColors.length < 2) return;
+    final result = await showReorderItemsDialog(
+      context: context,
+      title: '调整自定义颜色顺序',
+      hintText: '拖动排序；关闭开关可移除对应颜色',
+      allowHide: true,
+      defaultOrder: [for (final c in _customColors) '$c'],
+      items: [
+        for (final c in _customColors)
+          ReorderableItemSpec(
+            id: '$c',
+            label:
+                '#${(c & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+            preview: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                width: 44,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: Color(c).withAlpha(0xFF),
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: Colors.black12, width: 0.6),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _customColors = [
+        for (final id in result.order)
+          if (!result.hidden.contains(id)) int.parse(id),
+      ];
+      _saveCustomColors();
+    });
+  }
 
   List<int> _loadCustomColors() {
     final raw = stows.customPenColorsJson.value;
@@ -546,7 +699,8 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
-    final presets = _stylePresets();
+    final defaultPresets = _stylePresets();
+    final presets = _applyStylePresetOrder(defaultPresets);
     final currentColor = _currentColor();
     final (minSize, maxSize, divisions) = switch (widget.kind) {
       ToolBubbleKind.pen => (1.0, 25.0, 24),
@@ -558,7 +712,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
     final previewDiameter =
         (size * (widget.kind == ToolBubbleKind.highlighter ? 0.45 : 1.4))
             .clamp(6.0, 28.0);
-    final palette = _palettes[_activePalette];
+    final palette = _orderedPalettes.firstWhere(
+      (p) => p.name == _activePaletteName,
+      orElse: () => _orderedPalettes.first,
+    );
     final title = switch (widget.kind) {
       ToolBubbleKind.pen => '钢笔与笔刷',
       ToolBubbleKind.pencil => '铅笔样式',
@@ -570,11 +727,33 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (presets.length >= 2)
+              InkWell(
+                onTap: () => _openStylePresetOrderDialog(presets, defaultPresets),
+                borderRadius: BorderRadius.circular(12),
+                child: Tooltip(
+                  message: '调整笔刷顺序',
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.reorder_rounded,
+                      size: 16,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
         if (presets.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -626,6 +805,77 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
             ],
           ),
         ],
+        if (widget.kind == ToolBubbleKind.laser) ...[
+          const SizedBox(height: 8),
+          Text(
+            '笔迹保留模式',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (mode, label) in const [
+                (LaserPointerMode.fadeOut, '自动淡出'),
+                (LaserPointerMode.holdIndependent, '独立保留'),
+                (LaserPointerMode.persistent, '常驻保留'),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  visualDensity: VisualDensity.compact,
+                  showCheckmark: false,
+                  selected: stows.laserPointerMode.value == mode,
+                  onSelected: (_) {
+                    setState(() {
+                      stows.laserPointerMode.value = mode;
+                    });
+                    widget.onUiUpdated();
+                  },
+                ),
+            ],
+          ),
+          if (stows.laserPointerMode.value ==
+              LaserPointerMode.holdIndependent) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final sec in const [3, 5, 8, 12])
+                  ChoiceChip(
+                    label: Text('${sec}s'),
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                    selected: stows.laserHoldSeconds.value == sec,
+                    onSelected: (_) {
+                      setState(() {
+                        stows.laserHoldSeconds.value = sec;
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ],
+          if (widget.onClearLaser != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  widget.onClearLaser?.call();
+                  widget.onUiUpdated();
+                },
+                icon: const Icon(Icons.cleaning_services_outlined, size: 15),
+                label: const Text('清空全部激光笔迹'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+          ],
+        ],
         const SizedBox(height: 10),
         Row(
           children: [
@@ -635,21 +885,37 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: _openPaletteOrderDialog,
+              borderRadius: BorderRadius.circular(12),
+              child: Tooltip(
+                message: '调整色盘顺序',
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.reorder_rounded,
+                    size: 16,
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    for (int i = 0; i < _palettes.length; i++)
+                    for (final g in _orderedPalettes)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
-                          label: Text(_palettes[i].name),
+                          label: Text(g.name),
                           visualDensity: VisualDensity.compact,
-                          selected: _activePalette == i,
+                          selected: palette.name == g.name,
                           onSelected: (_) =>
-                              setState(() => _activePalette = i),
+                              setState(() => _activePaletteName = g.name),
                         ),
                       ),
                   ],
@@ -689,6 +955,24 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
                   fontSize: 10,
+                ),
+              ),
+            ],
+            if (_customColors.length >= 2) ...[
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: _openCustomColorsOrderDialog,
+                borderRadius: BorderRadius.circular(12),
+                child: Tooltip(
+                  message: '排序或管理自定义颜色',
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Icon(
+                      Icons.reorder_rounded,
+                      size: 15,
+                      color: colorScheme.primary,
+                    ),
+                  ),
                 ),
               ),
             ],

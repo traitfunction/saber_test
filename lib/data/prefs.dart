@@ -216,6 +216,26 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final paletteOrderJson = PlainStow(
+    'paletteOrderJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final stylePresetOrderJson = PlainStow(
+    'stylePresetOrderJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final toolbarLayoutJson = PlainStow(
+    'toolbarLayoutJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final appBarLayoutJson = PlainStow(
+    'appBarLayoutJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final lastLaserColor = PlainStow(
     'lastLaserColor',
     Colors.red.toARGB32(),
@@ -224,6 +244,17 @@ class Stows {
   final lastLaserSize = PlainStow<double>(
     'lastLaserSize',
     6.0,
+    volatile: !_isOnMainIsolate,
+  );
+  final laserPointerMode = PlainStow(
+    'laserPointerMode',
+    LaserPointerMode.fadeOut,
+    codec: const EnumCodec(LaserPointerMode.values),
+    volatile: !_isOnMainIsolate,
+  );
+  final laserHoldSeconds = PlainStow<int>(
+    'laserHoldSeconds',
+    4,
     volatile: !_isOnMainIsolate,
   );
   final lastHighlighterAlpha = PlainStow<int>(
@@ -463,6 +494,19 @@ class Stows {
   @pragma('vm:platform-const')
   static final isDesktop =
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+}
+
+/// How laser pointer strokes behave after lifting the stylus.
+enum LaserPointerMode {
+  /// Fade out 2s after lifting; pause fading while drawing a new stroke.
+  fadeOut,
+
+  /// Each stroke keeps its own independent hold timer; new strokes never
+  /// interrupt or prematurely extinguish earlier ones.
+  holdIndependent,
+
+  /// Stay permanently visible until manually cleared.
+  persistent,
 }
 
 /// How the S Pen side button switches to the eraser tool.

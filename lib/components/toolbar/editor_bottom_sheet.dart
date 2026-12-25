@@ -34,6 +34,7 @@ class EditorBottomSheet extends StatefulWidget {
     required this.setIsWatchingServer,
     required this.onChangeScrollAxis,
     required this.onOpenOutline,
+    this.onCustomizeAppBar,
   });
 
   final bool invert;
@@ -55,6 +56,7 @@ class EditorBottomSheet extends StatefulWidget {
   final void Function(bool) setIsWatchingServer;
   final void Function(Axis axis) onChangeScrollAxis;
   final VoidCallback onOpenOutline;
+  final VoidCallback? onCustomizeAppBar;
 
   @override
   State<EditorBottomSheet> createState() => _EditorBottomSheetState();
@@ -442,16 +444,28 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                 stows.spenDebugLog.value = value;
               }),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.bookmarks_outlined),
-                label: Text('打开目录与书签（${widget.coreInfo.outline.length}）'),
-                onPressed: () {
-                  Navigator.pop(context);
-                  widget.onOpenOutline();
-                },
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.bookmarks_outlined),
+                  label: Text('打开目录与书签（${widget.coreInfo.outline.length}）'),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    widget.onOpenOutline();
+                  },
+                ),
+                if (widget.onCustomizeAppBar != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.tune_rounded),
+                    label: const Text('自定义顶栏按钮'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onCustomizeAppBar?.call();
+                    },
+                  ),
+              ],
             ),
             const SizedBox(height: 16),
             if (stows.loggedIn) ...[

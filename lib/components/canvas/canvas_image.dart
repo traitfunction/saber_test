@@ -219,6 +219,42 @@ class _CanvasImageState extends State<CanvasImage> {
                     parent: this,
                     afterDrag: () => setState(() {}),
                   ),
+          if (active && !widget.isBackground && !widget.readOnly)
+            Positioned(
+              right: 0,
+              top: -46,
+              child: DeferPointer(
+                paintOnTop: true,
+                child: Material(
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(20),
+                  color: colorScheme.surfaceContainerHigh,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '删除图片',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 18,
+                          color: colorScheme.error,
+                        ),
+                        onPressed: () {
+                          widget.image.onDeleteImage?.call(widget.image);
+                        },
+                      ),
+                      IconButton(
+                        tooltip: '更多选项',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.more_horiz, size: 18),
+                        onPressed: showModal,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

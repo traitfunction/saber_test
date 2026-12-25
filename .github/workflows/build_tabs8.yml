@@ -49,6 +49,7 @@ jobs:
             lib/data/tools/laser_pointer.dart \
             lib/data/tools/pen_slot.dart \
             lib/components/canvas/_stroke.dart \
+            lib/components/canvas/canvas_image.dart \
             lib/components/canvas/image/editor_image.dart \
             lib/components/canvas/page_layout_calculator.dart \
             lib/components/editor/eraser_cursor_overlay.dart \
@@ -62,6 +63,7 @@ jobs:
             lib/components/canvas/canvas_gesture_detector.dart \
             lib/components/canvas/interactive_canvas.dart \
             lib/components/toolbar/eraser_modal.dart \
+            lib/components/toolbar/reorder_items_dialog.dart \
             lib/components/toolbar/pen_slot_bubble.dart \
             lib/components/toolbar/tool_style_bubble.dart \
             lib/components/toolbar/toolbar_bubble.dart \
@@ -80,6 +82,7 @@ jobs:
             test/partial_eraser_test.dart \
             test/dynamic_eraser_test.dart \
             test/editor_current_page_test.dart \
+            test/tools_laser_pointer_test.dart \
             test/stylus_test.dart
 
       - name: Build arm64 APK

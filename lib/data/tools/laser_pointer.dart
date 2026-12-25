@@ -76,14 +76,31 @@ class LaserPointer extends Tool {
     Pen.currentStroke = null;
     if (stroke is! LaserStroke) return null;
 
-    unawaited(
-      fadeOutStroke(
-        stroke: stroke,
-        strokePointDelays: strokePointDelays,
-        redrawPage: redrawPage,
-        deleteStroke: deleteStroke,
-      ),
-    );
+    final mode = stows.laserPointerMode.value;
+    if (mode == LaserPointerMode.holdIndependent) {
+      unawaited(
+        fadeOutStroke(
+          stroke: stroke,
+          strokePointDelays: strokePointDelays,
+          redrawPage: redrawPage,
+          deleteStroke: deleteStroke,
+          fadeOutDelayOverride: Duration(
+            seconds: stows.laserHoldSeconds.value.clamp(1, 30),
+          ),
+          waitForNewDrawing: false,
+        ),
+      );
+    } else if (mode == LaserPointerMode.fadeOut) {
+      unawaited(
+        fadeOutStroke(
+          stroke: stroke,
+          strokePointDelays: strokePointDelays,
+          redrawPage: redrawPage,
+          deleteStroke: deleteStroke,
+        ),
+      );
+    }
+    // LaserPointerMode.persistent: intentionally do not schedule fade-out.
 
     return stroke
       ..options.isComplete = true
@@ -98,9 +115,12 @@ class LaserPointer extends Tool {
     required List<Duration> strokePointDelays,
     required VoidCallback redrawPage,
     required void Function(LaserStroke) deleteStroke,
+    Duration? fadeOutDelayOverride,
+    bool waitForNewDrawing = true,
     @visibleForTesting Future<void> Function(Duration) wait = Future.delayed,
   }) async {
-    await wait(fadeOutDelay);
+    final effectiveDelay = fadeOutDelayOverride ?? fadeOutDelay;
+    await wait(effectiveDelay);
 
     for (final delay in strokePointDelays) {
       await wait(delay);
@@ -110,12 +130,15 @@ class LaserPointer extends Tool {
       stroke.popFirstPoint();
       redrawPage();
 
-      if (isDrawing) {
+      if (waitForNewDrawing && isDrawing) {
         // if the user starts drawing again, wait until they stop
         const waitTime = Duration(milliseconds: 100);
         while (isDrawing) await wait(waitTime);
         // now wait the normal delay before continuing
-        await wait(fadeOutDelay - waitTime);
+        final remaining = effectiveDelay - waitTime;
+        if (remaining > Duration.zero) {
+          await wait(remaining);
+        }
       }
     }
 

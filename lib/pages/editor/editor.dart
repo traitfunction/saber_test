@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -38,6 +38,7 @@ import 'package:saber/components/theming/dynamic_material_app.dart';
 import 'package:saber/components/theming/saber_theme.dart';
 import 'package:saber/components/toolbar/editor_bottom_sheet.dart';
 import 'package:saber/components/toolbar/editor_page_manager.dart';
+import 'package:saber/components/toolbar/reorder_items_dialog.dart';
 import 'package:saber/components/toolbar/toolbar.dart';
 import 'package:saber/data/editor/editor_core_info.dart';
 import 'package:saber/data/editor/editor_exporter.dart';
@@ -159,7 +160,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   /// Region screenshot capture overlay state + fast in-app clipboard slot.
   var _isCapturingRegion = false;
   Uint8List? _lastCapturedPng;
+  Size? _lastCapturedLogicalSize;
   var _preferInAppCapture = false;
+  ({Uint8List bytes, String extension, Size? preferredSize})? _pendingPaste;
   final _canvasRepaintKey = GlobalKey();
 
   var history = EditorHistory();
@@ -720,6 +723,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   double? currentPressure;
   bool isDrawGesture(ScaleStartDetails details) {
     if (coreInfo.readOnly) return false;
+    if (_pendingPaste != null) return false;
 
     CanvasImage.activeListener
         .notifyListenersPlease(); // un-select active image
@@ -1150,6 +1154,32 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   }
 
   Future<void> _handleQuickTap(Offset globalPos, PointerDeviceKind kind) async {
+    // 1) Tap-to-place mode for pasted screenshots / images.
+    final pending = _pendingPaste;
+    if (pending != null) {
+      final targetPage = onWhichPageIsFocalPoint(globalPos);
+      if (targetPage == null) return;
+      final page = coreInfo.pages[targetPage];
+      final renderBox = page.renderBox;
+      if (renderBox == null) return;
+      final localCenter = renderBox.globalToLocal(globalPos);
+      setState(() => _pendingPaste = null);
+      await _pickPhotos(
+        [_PhotoInfo(pending.bytes, pending.extension)],
+        targetPageIndex: targetPage,
+        targetLocalCenter: localCenter,
+        preferredSize: pending.preferredSize,
+      );
+      if (mounted) {
+        ToastBubble.show(
+          context,
+          message: '已贴入第 ${targetPage + 1} 页',
+          icon: Icons.check_circle_outline,
+        );
+      }
+      return;
+    }
+
     if (currentTool is Eraser && !coreInfo.readOnly) return;
 
     final pageIndex = onWhichPageIsFocalPoint(globalPos);
@@ -1484,14 +1514,149 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     return FileManager.validateFilename(newName);
   }
 
+  int get _totalLaserStrokeCount {
+    int count = 0;
+    for (final page in coreInfo.pages) {
+      count += page.laserStrokes.length;
+    }
+    return count;
+  }
+
+  static const _defaultAppBarOrder = <String>[
+    'capture',
+    'axis',
+    'insertPage',
+    'outline',
+    'pages',
+  ];
+
+  Future<void> _openCustomizeAppBarDialog() async {
+    final layout = parseOrderedLayout(
+      stows.appBarLayoutJson.value,
+      _defaultAppBarOrder,
+    );
+    const meta = <String, (String, IconData)>{
+      'capture': ('框选截图', Icons.crop_free),
+      'axis': ('横竖翻页切换', Icons.swap_vert),
+      'insertPage': ('插入新页', Icons.insert_page_break),
+      'outline': ('目录与书签', Icons.bookmarks_outlined),
+      'pages': ('页面管理网格', Icons.grid_view),
+    };
+    final result = await showReorderItemsDialog(
+      context: context,
+      title: '自定义顶栏按钮',
+      hintText: '拖动调整顺序，开关控制是否显示（“更多”按钮固定保留）',
+      allowHide: true,
+      defaultOrder: _defaultAppBarOrder,
+      initialHidden: layout.hidden,
+      items: [
+        for (final id in layout.order)
+          ReorderableItemSpec(
+            id: id,
+            label: meta[id]!.$1,
+            icon: meta[id]!.$2,
+          ),
+      ],
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      stows.appBarLayoutJson.value = encodeOrderedLayout(result);
+    });
+  }
+
+  void _clearAllLaserStrokes() {
+    var cleared = 0;
+    for (final page in coreInfo.pages) {
+      if (page.laserStrokes.isNotEmpty) {
+        cleared += page.laserStrokes.length;
+        page.laserStrokes.clear();
+        page.redrawStrokes();
+      }
+    }
+    if (mounted) {
+      setState(() {});
+      ToastBubble.show(
+        context,
+        message: cleared > 0 ? '已清空 $cleared 条激光笔迹' : '当前无激光笔迹',
+        icon: Icons.cleaning_services_outlined,
+      );
+    }
+  }
+
+  /// Returns the page index and page-local coordinate at the center of the
+  /// currently visible canvas viewport (works across vertical & horizontal
+  /// scroll modes and any zoom scale).
+  ({int pageIndex, Offset? localCenter}) _visibleCenterTarget() {
+    final boundary = _canvasRepaintKey.currentContext?.findRenderObject()
+        as RenderBox?;
+    if (boundary != null && boundary.hasSize) {
+      final viewportCenterGlobal = boundary.localToGlobal(
+        boundary.size.center(Offset.zero),
+      );
+      final hitPage = onWhichPageIsFocalPoint(viewportCenterGlobal);
+      if (hitPage != null) {
+        final pageBox = coreInfo.pages[hitPage].renderBox;
+        return (
+          pageIndex: hitPage,
+          localCenter: pageBox?.globalToLocal(viewportCenterGlobal),
+        );
+      }
+    }
+    final fallbackIdx = currentPageIndex.clamp(0, coreInfo.pages.length - 1);
+    final pSize = coreInfo.pages[fallbackIdx].size;
+    return (
+      pageIndex: fallbackIdx,
+      localCenter: Offset(pSize.width / 2, pSize.height / 2),
+    );
+  }
+
+  Rect _buildPlacementRect({
+    required Size pageSize,
+    required Size? preferredSize,
+    required Offset? localCenter,
+  }) {
+    if (preferredSize == null || preferredSize.isEmpty) return .zero;
+    double w = preferredSize.width;
+    double h = preferredSize.height;
+    // Gently scale down only if larger than the destination page.
+    if (w > pageSize.width * 0.96 || h > pageSize.height * 0.96) {
+      final factor = min(
+        (pageSize.width * 0.96) / w,
+        (pageSize.height * 0.96) / h,
+      );
+      w *= factor;
+      h *= factor;
+    }
+    final center = localCenter ?? Offset(pageSize.width / 2, pageSize.height / 2);
+    final left = (center.dx - w / 2).clamp(0.0, max(0.0, pageSize.width - w));
+    final top = (center.dy - h / 2).clamp(0.0, max(0.0, pageSize.height - h));
+    return Rect.fromLTWH(left, top, w, h);
+  }
+
   /// Prompts the user to pick photos from their device.
   /// Returns the number of photos picked.
   ///
   /// If [photoInfos] is provided, it will be used instead of the file picker.
-  Future<int> _pickPhotos([List<_PhotoInfo>? photoInfos]) async {
+  Future<int> _pickPhotos([
+    List<_PhotoInfo>? photoInfos,
+    int? targetPageIndex,
+    Offset? targetLocalCenter,
+    Size? preferredSize,
+  ]) async {
     if (coreInfo.readOnly) return 0;
 
-    final currentPageIndex = this.currentPageIndex;
+    final target = _visibleCenterTarget();
+    final pageIndex = (targetPageIndex ?? target.pageIndex).clamp(
+      0,
+      max(0, coreInfo.pages.length - 1),
+    );
+    final center = targetLocalCenter ?? target.localCenter;
+    final destPageSize = coreInfo.pages[pageIndex].size;
+    final placementRect = _buildPlacementRect(
+      pageSize: destPageSize,
+      preferredSize: preferredSize,
+      localCenter: center,
+    );
 
     photoInfos ??= await _pickPhotosWithFilePicker();
     if (photoInfos.isEmpty) return 0;
@@ -1511,8 +1676,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             id: coreInfo.nextImageId++,
             svgString: utf8.decode(photoInfo.bytes),
             svgFile: null,
-            pageIndex: currentPageIndex,
-            pageSize: coreInfo.pages[currentPageIndex].size,
+            pageIndex: pageIndex,
+            pageSize: destPageSize,
+            dstRect: placementRect,
             onMoveImage: onMoveImage,
             onDeleteImage: onDeleteImage,
             onMiscChange: autosaveAfterDelay,
@@ -1526,8 +1692,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             id: coreInfo.nextImageId++,
             extension: photoInfo.extension,
             imageProvider: MemoryImage(photoInfo.bytes),
-            pageIndex: currentPageIndex,
-            pageSize: coreInfo.pages[currentPageIndex].size,
+            pageIndex: pageIndex,
+            pageSize: destPageSize,
+            dstRect: placementRect,
             onMoveImage: onMoveImage,
             onDeleteImage: onDeleteImage,
             onMiscChange: autosaveAfterDelay,
@@ -1543,8 +1710,9 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       currentTool = Select.currentSelect;
 
       history.recordChange(HistoricAdd(strokes: const [], images: images));
-      createPage(currentPageIndex);
-      coreInfo.pages[currentPageIndex].images.addAll(images);
+      createPage(pageIndex);
+      coreInfo.pages[pageIndex].images.addAll(images);
+      if (mounted) setState(() {});
       autosaveAfterDelay();
     }
 
@@ -1839,17 +2007,16 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
   Future paste() async {
     // Fast path: if the user just copied a screenshot inside Saber without
-    // leaving the app, insert it directly without round-tripping a large PNG
-    // through Android's ContentProvider IPC.
+    // leaving the app, enter tap-to-place mode directly with the exact
+    // captured logical size (no slow ContentProvider round-trip).
     if (_preferInAppCapture && _lastCapturedPng != null) {
-      await _pickPhotos([_PhotoInfo(_lastCapturedPng!, '.png')]);
-      if (mounted) {
-        ToastBubble.show(
-          context,
-          message: '已贴入截图',
-          icon: Icons.check_circle_outline,
+      setState(() {
+        _pendingPaste = (
+          bytes: _lastCapturedPng!,
+          extension: '.png',
+          preferredSize: _lastCapturedLogicalSize,
         );
-      }
+      });
       return;
     }
 
@@ -1922,7 +2089,14 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
     }
 
     if (photoInfos.isEmpty && _lastCapturedPng != null) {
-      photoInfos.add(_PhotoInfo(_lastCapturedPng!, '.png'));
+      setState(() {
+        _pendingPaste = (
+          bytes: _lastCapturedPng!,
+          extension: '.png',
+          preferredSize: _lastCapturedLogicalSize,
+        );
+      });
+      return;
     }
 
     if (photoInfos.isEmpty) {
@@ -1937,7 +2111,14 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       return;
     }
 
-    await _pickPhotos(photoInfos);
+    final first = photoInfos.first;
+    setState(() {
+      _pendingPaste = (
+        bytes: first.bytes,
+        extension: first.extension,
+        preferredSize: null,
+      );
+    });
   }
 
   Future exportAsPdf(BuildContext context) async {
@@ -2226,6 +2407,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
           exportAsSba: exportAsSba,
           exportAsPdf: exportAsPdf,
           exportAsPng: exportAsPng,
+          clearLaserStrokes: _clearAllLaserStrokes,
         ),
       ),
     );
@@ -2322,96 +2504,109 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
                   savingState: savingState,
                   triggerSave: saveToFile,
                 ),
-                actions: [
-                  IconButton(
-                    icon: const Icon(Icons.crop_free),
-                    tooltip: '框选截图',
-                    onPressed: () => setState(() {
-                      _isCapturingRegion = !_isCapturingRegion;
-                    }),
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      stows.editorScrollAxis.value == Axis.vertical
-                          ? Icons.swap_vert
-                          : Icons.swap_horiz,
+                actions: () {
+                  final appBarLayout = parseOrderedLayout(
+                    stows.appBarLayoutJson.value,
+                    _defaultAppBarOrder,
+                  );
+                  final actionMap = <String, Widget>{
+                    'capture': IconButton(
+                      icon: const Icon(Icons.crop_free),
+                      tooltip: '框选截图',
+                      onPressed: () => setState(() {
+                        _isCapturingRegion = !_isCapturingRegion;
+                      }),
                     ),
-                    tooltip: stows.editorScrollAxis.value == Axis.vertical
-                        ? '切换为横向左右翻页'
-                        : '切换为纵向连续滚动',
-                    onPressed: () {
-                      final next = stows.editorScrollAxis.value == Axis.vertical
-                          ? Axis.horizontal
-                          : Axis.vertical;
-                      _changeScrollAxis(next);
-                    },
-                  ),
-                  IconButton(
-                    icon: const AdaptiveIcon(
-                      icon: Icons.insert_page_break,
-                      cupertinoIcon: CupertinoIcons.add,
-                    ),
-                    tooltip: t.editor.menu.insertPage,
-                    onPressed: () => setState(() {
-                      final currentPageIndex = this.currentPageIndex;
-                      final size = MediaQuery.sizeOf(context);
-                      insertPageAfter(currentPageIndex);
-                      CanvasGestureDetector.scrollToPage(
-                        pageIndex: currentPageIndex + 1,
-                        pages: coreInfo.pages,
-                        screenWidth: size.width,
-                        screenHeight: size.height,
-                        axis: stows.editorScrollAxis.value,
-                        transformationController: _transformationController,
-                      );
-                    }),
-                  ),
-                  IconButton(
-                    icon: Badge(
-                      isLabelVisible: coreInfo.outline.isNotEmpty,
-                      smallSize: 8,
-                      child: const AdaptiveIcon(
-                        icon: Icons.bookmarks_outlined,
-                        cupertinoIcon: CupertinoIcons.bookmark,
+                    'axis': IconButton(
+                      icon: Icon(
+                        stows.editorScrollAxis.value == Axis.vertical
+                            ? Icons.swap_vert
+                            : Icons.swap_horiz,
                       ),
+                      tooltip: stows.editorScrollAxis.value == Axis.vertical
+                          ? '切换为横向左右翻页'
+                          : '切换为纵向连续滚动',
+                      onPressed: () {
+                        final next =
+                            stows.editorScrollAxis.value == Axis.vertical
+                            ? Axis.horizontal
+                            : Axis.vertical;
+                        _changeScrollAxis(next);
+                      },
                     ),
-                    tooltip: '目录与书签',
-                    onPressed: _openOutlineSheet,
-                  ),
-                  IconButton(
-                    icon: const AdaptiveIcon(
-                      icon: Icons.grid_view,
-                      cupertinoIcon: CupertinoIcons.rectangle_grid_2x2,
+                    'insertPage': IconButton(
+                      icon: const AdaptiveIcon(
+                        icon: Icons.insert_page_break,
+                        cupertinoIcon: CupertinoIcons.add,
+                      ),
+                      tooltip: t.editor.menu.insertPage,
+                      onPressed: () => setState(() {
+                        final currentPageIndex = this.currentPageIndex;
+                        final size = MediaQuery.sizeOf(context);
+                        insertPageAfter(currentPageIndex);
+                        CanvasGestureDetector.scrollToPage(
+                          pageIndex: currentPageIndex + 1,
+                          pages: coreInfo.pages,
+                          screenWidth: size.width,
+                          screenHeight: size.height,
+                          axis: stows.editorScrollAxis.value,
+                          transformationController: _transformationController,
+                        );
+                      }),
                     ),
-                    tooltip: t.editor.pages,
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) => AdaptiveAlertDialog(
-                          title: Text(t.editor.pages),
-                          content: pageManager(context),
-                          actions: const [],
+                    'outline': IconButton(
+                      icon: Badge(
+                        isLabelVisible: coreInfo.outline.isNotEmpty,
+                        smallSize: 8,
+                        child: const AdaptiveIcon(
+                          icon: Icons.bookmarks_outlined,
+                          cupertinoIcon: CupertinoIcons.bookmark,
                         ),
-                      );
-                    },
-                  ),
-                  IconButton(
-                    icon: const AdaptiveIcon(
-                      icon: Icons.more_vert,
-                      cupertinoIcon: CupertinoIcons.ellipsis_vertical,
+                      ),
+                      tooltip: '目录与书签',
+                      onPressed: _openOutlineSheet,
                     ),
-                    onPressed: () {
-                      showModalBottomSheet(
-                        context: context,
-                        builder: (context) => bottomSheet(context),
-                        isScrollControlled: true,
-                        showDragHandle: true,
-                        backgroundColor: colorScheme.surface,
-                        constraints: const BoxConstraints(maxWidth: 500),
-                      );
-                    },
-                  ),
-                ],
+                    'pages': IconButton(
+                      icon: const AdaptiveIcon(
+                        icon: Icons.grid_view,
+                        cupertinoIcon: CupertinoIcons.rectangle_grid_2x2,
+                      ),
+                      tooltip: t.editor.pages,
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (context) => AdaptiveAlertDialog(
+                            title: Text(t.editor.pages),
+                            content: pageManager(context),
+                            actions: const [],
+                          ),
+                        );
+                      },
+                    ),
+                  };
+                  return <Widget>[
+                    for (final id in appBarLayout.order)
+                      if (!appBarLayout.hidden.contains(id) &&
+                          actionMap.containsKey(id))
+                        actionMap[id]!,
+                    IconButton(
+                      icon: const AdaptiveIcon(
+                        icon: Icons.more_vert,
+                        cupertinoIcon: CupertinoIcons.ellipsis_vertical,
+                      ),
+                      onPressed: () {
+                        showModalBottomSheet(
+                          context: context,
+                          builder: (context) => bottomSheet(context),
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          backgroundColor: colorScheme.surface,
+                          constraints: const BoxConstraints(maxWidth: 500),
+                        );
+                      },
+                    ),
+                  ];
+                }(),
               ),
         body: Stack(
           key: _bodyStackKey,
@@ -2422,6 +2617,119 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
               RegionCaptureOverlay(
                 onCapture: _handleRegionCapture,
                 onCancel: () => setState(() => _isCapturingRegion = false),
+              ),
+            if (_pendingPaste != null)
+              Positioned(
+                top: 12,
+                left: 16,
+                right: 16,
+                child: Center(
+                  child: Material(
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(24),
+                    color: colorScheme.primaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        left: 14,
+                        right: 6,
+                        top: 4,
+                        bottom: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.touch_app_outlined,
+                            size: 16,
+                            color: colorScheme.onPrimaryContainer,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '轻点页面选择粘贴位置',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colorScheme.onPrimaryContainer,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton(
+                            onPressed: () async {
+                              final pending = _pendingPaste;
+                              if (pending == null) return;
+                              setState(() => _pendingPaste = null);
+                              final target = _visibleCenterTarget();
+                              await _pickPhotos(
+                                [_PhotoInfo(pending.bytes, pending.extension)],
+                                target.pageIndex,
+                                target.localCenter,
+                                pending.preferredSize,
+                              );
+                            },
+                            child: const Text('居中贴入'),
+                          ),
+                          IconButton(
+                            tooltip: '取消粘贴',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.close,
+                              size: 18,
+                              color: colorScheme.onPrimaryContainer,
+                            ),
+                            onPressed: () =>
+                                setState(() => _pendingPaste = null),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_totalLaserStrokeCount > 0 &&
+                stows.laserPointerMode.value == LaserPointerMode.persistent)
+              Positioned(
+                bottom: 84,
+                right: 16,
+                child: SafeArea(
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(24),
+                    color: colorScheme.errorContainer,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _clearAllLaserStrokes,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.cleaning_services_outlined,
+                              size: 15,
+                              color: colorScheme.onErrorContainer,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '清除激光 ($_totalLaserStrokeCount)',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             if (_showJumpBackPill && _jumpBackStack.isNotEmpty)
               Positioned(
@@ -2579,6 +2887,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       },
       onChangeScrollAxis: _changeScrollAxis,
       onOpenOutline: _openOutlineSheet,
+      onCustomizeAppBar: _openCustomizeAppBarDialog,
     );
   }
 
@@ -2686,8 +2995,35 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       if (pngData == null) throw StateError('PNG 编码失败');
       final bytes = pngData.buffer.asUint8List();
 
+      // Compute exact page-local logical size matching the drawn box/lasso so
+      // pasting keeps the exact original visual size instead of filling page width.
+      final srcPageIdx = selection.mode == RegionCaptureMode.fullPage
+          ? _visibleCenterTarget().pageIndex
+          : (onWhichPageIsFocalPoint(globalRect.center) ??
+                _visibleCenterTarget().pageIndex);
+      final srcPageBox = coreInfo.pages[srcPageIdx].renderBox;
+      Size capturedLogicalSize;
+      if (srcPageBox != null && srcPageBox.hasSize) {
+        final localTl = srcPageBox.globalToLocal(globalRect.topLeft);
+        final localBr = srcPageBox.globalToLocal(globalRect.bottomRight);
+        capturedLogicalSize = Size(
+          (localBr.dx - localTl.dx).abs(),
+          (localBr.dy - localTl.dy).abs(),
+        );
+      } else {
+        final scale = _transformationController.value.approxScale;
+        capturedLogicalSize = Size(
+          cropRect.width / max(scale, 0.1),
+          cropRect.height / max(scale, 0.1),
+        );
+      }
+      if (capturedLogicalSize.isEmpty) {
+        capturedLogicalSize = Size(cropRect.width, cropRect.height);
+      }
+
       if (action == RegionCaptureAction.copy) {
         _lastCapturedPng = bytes;
+        _lastCapturedLogicalSize = capturedLogicalSize;
         _preferInAppCapture = true;
         final clipboard = SystemClipboard.instance;
         if (clipboard != null) {
@@ -2706,9 +3042,16 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             message: '已复制截图',
             icon: Icons.copy_rounded,
             duration: const Duration(milliseconds: 2400),
-            actionLabel: '立即贴入',
+            actionLabel: '点选粘贴',
             onAction: () {
-              unawaited(_pickPhotos([_PhotoInfo(bytes, '.png')]));
+              if (!mounted) return;
+              setState(() {
+                _pendingPaste = (
+                  bytes: bytes,
+                  extension: '.png',
+                  preferredSize: capturedLogicalSize,
+                );
+              });
             },
           );
         }
@@ -2739,12 +3082,19 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         }
       } else if (action == RegionCaptureAction.insert) {
         _lastCapturedPng = bytes;
+        _lastCapturedLogicalSize = capturedLogicalSize;
         _preferInAppCapture = true;
-        await _pickPhotos([_PhotoInfo(bytes, '.png')]);
+        final target = _visibleCenterTarget();
+        await _pickPhotos(
+          [_PhotoInfo(bytes, '.png')],
+          target.pageIndex,
+          target.localCenter,
+          capturedLogicalSize,
+        );
         if (mounted) {
           ToastBubble.show(
             context,
-            message: '已贴入当前页',
+            message: '已贴入第 ${target.pageIndex + 1} 页',
             icon: Icons.check_circle_outline,
           );
         }

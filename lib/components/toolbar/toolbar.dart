@@ -13,6 +13,7 @@ import 'package:saber/components/theming/dynamic_material_app.dart';
 import 'package:saber/components/theming/uni_icon.dart';
 import 'package:saber/components/toolbar/eraser_modal.dart';
 import 'package:saber/components/toolbar/export_bar.dart';
+import 'package:saber/components/toolbar/reorder_items_dialog.dart';
 import 'package:saber/components/toolbar/selection_bar.dart';
 import 'package:saber/components/toolbar/size_picker.dart';
 import 'package:saber/components/toolbar/tool_style_bubble.dart';
@@ -51,6 +52,7 @@ class Toolbar extends StatefulWidget {
     required this.exportAsSba,
     required this.exportAsPdf,
     required this.exportAsPng,
+    this.clearLaserStrokes,
   });
 
   final bool readOnly;
@@ -80,6 +82,7 @@ class Toolbar extends StatefulWidget {
   final Future Function(BuildContext)? exportAsSba;
   final Future Function(BuildContext)? exportAsPdf;
   final Future Function(BuildContext)? exportAsPng;
+  final VoidCallback? clearLaserStrokes;
 
   @override
   State<Toolbar> createState() => _ToolbarState();
@@ -160,10 +163,13 @@ class _ToolbarState extends State<Toolbar> {
       context: context,
       anchorContext: anchorContext,
       maxWidth: 344,
-      estimatedHeight: kind == ToolBubbleKind.laser ? 280 : 350,
+      estimatedHeight: kind == ToolBubbleKind.laser ? 410 : 350,
       builder: (_) => ToolStyleBubble(
         kind: kind,
         onPenChanged: widget.setTool,
+        onClearLaser: kind == ToolBubbleKind.laser
+            ? widget.clearLaserStrokes
+            : null,
         onUiUpdated: () {
           if (mounted) setState(() {});
         },
@@ -223,6 +229,66 @@ class _ToolbarState extends State<Toolbar> {
       !DynamicMaterialApp.isFullscreen,
       updateSystem: true,
     );
+  }
+
+  static const _defaultToolbarOrder = <String>[
+    'pen',
+    'pencil',
+    'highlighter',
+    'laser',
+    'select',
+    'eraser',
+    'photo',
+    'paste',
+    'text',
+    'finger',
+    'fullscreen',
+    'undo',
+    'redo',
+    'export',
+  ];
+
+  Future<void> _openCustomizeToolbarDialog() async {
+    final layout = parseOrderedLayout(
+      stows.toolbarLayoutJson.value,
+      _defaultToolbarOrder,
+    );
+    final meta = <String, (String, IconData)>{
+      'pen': ('钢笔', Icons.edit),
+      'pencil': ('铅笔', Icons.draw_outlined),
+      'highlighter': ('荧光笔', Icons.border_color_outlined),
+      'laser': ('激光笔', Symbols.stylus_laser_pointer),
+      'select': ('套索选择', CupertinoIcons.lasso),
+      'eraser': ('橡皮擦', Icons.auto_fix_normal),
+      'photo': ('插入图片', Icons.photo),
+      'paste': ('粘贴', Icons.content_paste),
+      'text': ('文字', Icons.text_fields),
+      'finger': ('手指书写', CupertinoIcons.hand_draw),
+      'fullscreen': ('全屏', Icons.fullscreen),
+      'undo': ('撤销', Icons.undo),
+      'redo': ('重做', Icons.redo),
+      'export': ('导出/分享', Icons.share),
+    };
+    final result = await showReorderItemsDialog(
+      context: context,
+      title: '自定义工具栏',
+      hintText: '自由拖动笔具与功能区顺序，开关控制是否显示',
+      allowHide: true,
+      defaultOrder: _defaultToolbarOrder,
+      initialHidden: layout.hidden,
+      items: [
+        for (final id in layout.order)
+          ReorderableItemSpec(
+            id: id,
+            label: meta[id]!.$1,
+            icon: meta[id]!.$2,
+          ),
+      ],
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      stows.toolbarLayoutJson.value = encodeOrderedLayout(result);
+    });
   }
 
   Widget _ringToolButton({
@@ -335,6 +401,251 @@ class _ToolbarState extends State<Toolbar> {
     final isLaserSelected =
         widget.currentTool == LaserPointer.currentLaserPointer;
 
+    final layout = parseOrderedLayout(
+      stows.toolbarLayoutJson.value,
+      _defaultToolbarOrder,
+    );
+    final toolWidgets = <String, Widget>{
+      'pen': _ringToolButton(
+        buttonKey: _penButtonKey,
+        tooltip: '${Pen.currentPen.name}（再点或长按换笔刷/颜色）',
+        selected: isPenSelected,
+        enabled: !widget.readOnly,
+        ringColor: Pen.currentPen.color,
+        padding: buttonPadding,
+        onTap: () {
+          if (isPenSelected) {
+            _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
+          } else {
+            toolOptionsType.value = .hide;
+            widget.setTool(Pen.currentPen);
+          }
+        },
+        onLongPress: () {
+          widget.setTool(Pen.currentPen);
+          _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
+        },
+        icon: UniIcon(Pen.currentPen.icon, size: 16),
+      ),
+      'pencil': _ringToolButton(
+        buttonKey: _pencilButtonKey,
+        tooltip: '${t.editor.pens.pencil}（再点或长按换样式/颜色）',
+        selected: isPencilSelected,
+        enabled: !widget.readOnly,
+        ringColor: Pencil.currentPencil.color,
+        padding: buttonPadding,
+        onTap: () {
+          if (isPencilSelected) {
+            _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
+          } else {
+            toolOptionsType.value = .hide;
+            widget.setTool(Pencil.currentPencil);
+          }
+        },
+        onLongPress: () {
+          widget.setTool(Pencil.currentPencil);
+          _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
+        },
+        icon: const FaIcon(Pencil.pencilIcon, size: 15),
+      ),
+      'highlighter': _ringToolButton(
+        buttonKey: _highlighterButtonKey,
+        tooltip: '${t.editor.pens.highlighter}（再点或长按换样式/颜色）',
+        selected: isHighlighterSelected,
+        enabled: !widget.readOnly,
+        ringColor: Highlighter.currentHighlighter.color,
+        padding: buttonPadding,
+        onTap: () {
+          if (isHighlighterSelected) {
+            _openToolBubble(_highlighterButtonKey, ToolBubbleKind.highlighter);
+          } else {
+            toolOptionsType.value = .hide;
+            widget.setTool(Highlighter.currentHighlighter);
+          }
+        },
+        onLongPress: () {
+          widget.setTool(Highlighter.currentHighlighter);
+          _openToolBubble(_highlighterButtonKey, ToolBubbleKind.highlighter);
+        },
+        icon: const FaIcon(Highlighter.highlighterIcon, size: 15),
+      ),
+      'laser': _ringToolButton(
+        buttonKey: _laserButtonKey,
+        tooltip: '${t.editor.pens.laserPointer}（再点或长按换模式/颜色）',
+        selected: isLaserSelected,
+        enabled: true,
+        ringColor: LaserPointer.currentLaserPointer.color,
+        padding: buttonPadding,
+        onTap: () {
+          if (isLaserSelected) {
+            _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+          } else {
+            toolOptionsType.value = .hide;
+            widget.setTool(LaserPointer.currentLaserPointer);
+          }
+        },
+        onLongPress: () {
+          widget.setTool(LaserPointer.currentLaserPointer);
+          _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
+        },
+        icon: const Icon(Symbols.stylus_laser_pointer, size: 18),
+      ),
+      'select': ToolbarIconButton(
+        tooltip: t.editor.toolbar.select,
+        selected: widget.currentTool is Select,
+        enabled: !widget.readOnly,
+        onPressed: () {
+          toolOptionsType.value = .hide;
+          widget.setTool(Select.currentSelect);
+        },
+        padding: buttonPadding,
+        child: Icon(
+          CupertinoIcons.lasso,
+          shadows: !widget.readOnly
+              ? [
+                  BoxShadow(
+                    color: colorScheme.primary,
+                    blurRadius: 0.1,
+                    spreadRadius: 10,
+                    blurStyle: BlurStyle.solid,
+                  ),
+                ]
+              : null,
+        ),
+      ),
+      'eraser': GestureDetector(
+        key: _eraserButtonKey,
+        onLongPress: widget.readOnly
+            ? null
+            : () {
+                if (widget.currentTool is! Eraser) {
+                  widget.setTool(Eraser());
+                }
+                _openEraserBubble();
+              },
+        child: ToolbarIconButton(
+          tooltip: t.editor.toolbar.toggleEraser,
+          selected: widget.currentTool is Eraser,
+          enabled: !widget.readOnly,
+          onPressed: toggleEraser,
+          padding: buttonPadding,
+          child: const FaIcon(FontAwesomeIcons.eraser, size: 16),
+        ),
+      ),
+      'photo': ToolbarIconButton(
+        tooltip: t.editor.toolbar.photo,
+        enabled: !widget.readOnly,
+        onPressed: widget.pickPhoto,
+        padding: buttonPadding,
+        child: const AdaptiveIcon(
+          icon: Icons.photo,
+          cupertinoIcon: CupertinoIcons.photo,
+        ),
+      ),
+      'paste': ToolbarIconButton(
+        tooltip: '粘贴图片/截图',
+        enabled: !widget.readOnly,
+        onPressed: widget.paste,
+        padding: buttonPadding,
+        child: const Icon(Icons.content_paste, size: 19),
+      ),
+      'text': ToolbarIconButton(
+        tooltip: t.editor.toolbar.text,
+        selected: widget.textEditing,
+        enabled: !widget.readOnly,
+        onPressed: widget.toggleTextEditing,
+        padding: buttonPadding,
+        child: const AdaptiveIcon(
+          icon: Icons.text_fields,
+          cupertinoIcon: CupertinoIcons.text_cursor,
+        ),
+      ),
+      if (!stows.hideFingerDrawingToggle.value)
+        'finger': ValueListenableBuilder(
+          valueListenable: stows.editorFingerDrawing,
+          builder: (context, value, child) {
+            return ToolbarIconButton(
+              tooltip: t.editor.toolbar.toggleFingerDrawing,
+              selected: value,
+              enabled: !widget.readOnly,
+              onPressed: widget.toggleFingerDrawing,
+              padding: buttonPadding,
+              child: const Icon(CupertinoIcons.hand_draw),
+            );
+          },
+        ),
+      'fullscreen': ToolbarIconButton(
+        tooltip: t.editor.toolbar.fullscreen,
+        selected: DynamicMaterialApp.isFullscreen,
+        enabled: !widget.readOnly,
+        onPressed: toggleFullscreen,
+        padding: buttonPadding,
+        child: AdaptiveIcon(
+          icon: DynamicMaterialApp.isFullscreen
+              ? Icons.fullscreen_exit
+              : Icons.fullscreen,
+          cupertinoIcon: DynamicMaterialApp.isFullscreen
+              ? CupertinoIcons.fullscreen_exit
+              : CupertinoIcons.fullscreen,
+        ),
+      ),
+      'undo': ToolbarIconButton(
+        tooltip: t.editor.toolbar.undo,
+        enabled: !widget.readOnly && widget.isUndoPossible,
+        onPressed: widget.undo,
+        padding: buttonPadding,
+        child: const AdaptiveIcon(
+          icon: Icons.undo,
+          cupertinoIcon: CupertinoIcons.arrow_uturn_left,
+        ),
+      ),
+      'redo': ToolbarIconButton(
+        tooltip: t.editor.toolbar.redo,
+        enabled: !widget.readOnly && widget.isRedoPossible,
+        onPressed: widget.redo,
+        padding: buttonPadding,
+        child: const AdaptiveIcon(
+          icon: Icons.redo,
+          cupertinoIcon: CupertinoIcons.arrow_uturn_right,
+        ),
+      ),
+      'export': ToolbarIconButton(
+        key: _exportButtonKey,
+        tooltip: t.editor.toolbar.export,
+        selected: false,
+        enabled: !widget.readOnly,
+        onPressed: _openExportBubble,
+        padding: buttonPadding,
+        child: const AdaptiveIcon(
+          icon: Icons.share,
+          cupertinoIcon: CupertinoIcons.share,
+        ),
+      ),
+    };
+
+    final orderedChildren = <Widget>[
+      for (final id in layout.order)
+        if (!layout.hidden.contains(id) && toolWidgets.containsKey(id))
+          toolWidgets[id]!,
+      SizedBox(
+        width: isToolbarVertical ? 22 : 10,
+        height: isToolbarVertical ? 10 : 22,
+        child: Center(
+          child: Container(
+            width: isToolbarVertical ? 18 : 1,
+            height: isToolbarVertical ? 1 : 18,
+            color: colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+      ToolbarIconButton(
+        tooltip: '自定义工具栏顺序与显隐',
+        onPressed: _openCustomizeToolbarDialog,
+        padding: buttonPadding,
+        child: const Icon(Icons.tune_rounded, size: 18),
+      ),
+    ];
+
     final bars = <Widget>[
       ValueListenableBuilder(
         valueListenable: toolOptionsType,
@@ -405,241 +716,7 @@ class _ToolbarState extends State<Toolbar> {
             direction: isToolbarVertical ? .vertical : .horizontal,
             mainAxisSize: .min,
             crossAxisAlignment: .center,
-            children: [
-              // Classic tool icons wrapped with live colored rings.
-              _ringToolButton(
-                buttonKey: _penButtonKey,
-                tooltip: '${Pen.currentPen.name}（再点或长按换笔刷/颜色）',
-                selected: isPenSelected,
-                enabled: !widget.readOnly,
-                ringColor: Pen.currentPen.color,
-                padding: buttonPadding,
-                onTap: () {
-                  if (isPenSelected) {
-                    _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
-                  } else {
-                    toolOptionsType.value = .hide;
-                    widget.setTool(Pen.currentPen);
-                  }
-                },
-                onLongPress: () {
-                  widget.setTool(Pen.currentPen);
-                  _openToolBubble(_penButtonKey, ToolBubbleKind.pen);
-                },
-                icon: UniIcon(Pen.currentPen.icon, size: 16),
-              ),
-              _ringToolButton(
-                buttonKey: _pencilButtonKey,
-                tooltip: '${t.editor.pens.pencil}（再点或长按换样式/颜色）',
-                selected: isPencilSelected,
-                enabled: !widget.readOnly,
-                ringColor: Pencil.currentPencil.color,
-                padding: buttonPadding,
-                onTap: () {
-                  if (isPencilSelected) {
-                    _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
-                  } else {
-                    toolOptionsType.value = .hide;
-                    widget.setTool(Pencil.currentPencil);
-                  }
-                },
-                onLongPress: () {
-                  widget.setTool(Pencil.currentPencil);
-                  _openToolBubble(_pencilButtonKey, ToolBubbleKind.pencil);
-                },
-                icon: const FaIcon(Pencil.pencilIcon, size: 15),
-              ),
-              _ringToolButton(
-                buttonKey: _highlighterButtonKey,
-                tooltip: '${t.editor.pens.highlighter}（再点或长按换样式/颜色）',
-                selected: isHighlighterSelected,
-                enabled: !widget.readOnly,
-                ringColor: Highlighter.currentHighlighter.color,
-                padding: buttonPadding,
-                onTap: () {
-                  if (isHighlighterSelected) {
-                    _openToolBubble(
-                      _highlighterButtonKey,
-                      ToolBubbleKind.highlighter,
-                    );
-                  } else {
-                    toolOptionsType.value = .hide;
-                    widget.setTool(Highlighter.currentHighlighter);
-                  }
-                },
-                onLongPress: () {
-                  widget.setTool(Highlighter.currentHighlighter);
-                  _openToolBubble(
-                    _highlighterButtonKey,
-                    ToolBubbleKind.highlighter,
-                  );
-                },
-                icon: const FaIcon(Highlighter.highlighterIcon, size: 15),
-              ),
-              _ringToolButton(
-                buttonKey: _laserButtonKey,
-                tooltip: '${t.editor.pens.laserPointer}（再点或长按换颜色/粗细）',
-                selected: isLaserSelected,
-                enabled: true,
-                ringColor: LaserPointer.currentLaserPointer.color,
-                padding: buttonPadding,
-                onTap: () {
-                  if (isLaserSelected) {
-                    _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
-                  } else {
-                    toolOptionsType.value = .hide;
-                    widget.setTool(LaserPointer.currentLaserPointer);
-                  }
-                },
-                onLongPress: () {
-                  widget.setTool(LaserPointer.currentLaserPointer);
-                  _openToolBubble(_laserButtonKey, ToolBubbleKind.laser);
-                },
-                icon: const Icon(Symbols.stylus_laser_pointer, size: 18),
-              ),
-              SizedBox(
-                width: isToolbarVertical ? 22 : 10,
-                height: isToolbarVertical ? 10 : 22,
-                child: Center(
-                  child: Container(
-                    width: isToolbarVertical ? 18 : 1,
-                    height: isToolbarVertical ? 1 : 18,
-                    color: colorScheme.outlineVariant,
-                  ),
-                ),
-              ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.select,
-                selected: widget.currentTool is Select,
-                enabled: !widget.readOnly,
-                onPressed: () {
-                  toolOptionsType.value = .hide;
-                  widget.setTool(Select.currentSelect);
-                },
-                padding: buttonPadding,
-                child: Icon(
-                  CupertinoIcons.lasso,
-                  shadows: !widget.readOnly
-                      ? [
-                          BoxShadow(
-                            color: colorScheme.primary,
-                            blurRadius: 0.1,
-                            spreadRadius: 10,
-                            blurStyle: BlurStyle.solid,
-                          ),
-                        ]
-                      : null,
-                ),
-              ),
-              GestureDetector(
-                key: _eraserButtonKey,
-                onLongPress: widget.readOnly
-                    ? null
-                    : () {
-                        if (widget.currentTool is! Eraser) {
-                          widget.setTool(Eraser());
-                        }
-                        _openEraserBubble();
-                      },
-                child: ToolbarIconButton(
-                  tooltip: t.editor.toolbar.toggleEraser,
-                  selected: widget.currentTool is Eraser,
-                  enabled: !widget.readOnly,
-                  onPressed: toggleEraser,
-                  padding: buttonPadding,
-                  child: const FaIcon(FontAwesomeIcons.eraser, size: 16),
-                ),
-              ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.photo,
-                enabled: !widget.readOnly,
-                onPressed: widget.pickPhoto,
-                padding: buttonPadding,
-                child: const AdaptiveIcon(
-                  icon: Icons.photo,
-                  cupertinoIcon: CupertinoIcons.photo,
-                ),
-              ),
-              ToolbarIconButton(
-                tooltip: '粘贴图片/截图',
-                enabled: !widget.readOnly,
-                onPressed: widget.paste,
-                padding: buttonPadding,
-                child: const Icon(Icons.content_paste, size: 19),
-              ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.text,
-                selected: widget.textEditing,
-                enabled: !widget.readOnly,
-                onPressed: widget.toggleTextEditing,
-                padding: buttonPadding,
-                child: const AdaptiveIcon(
-                  icon: Icons.text_fields,
-                  cupertinoIcon: CupertinoIcons.text_cursor,
-                ),
-              ),
-              if (!stows.hideFingerDrawingToggle.value)
-                ValueListenableBuilder(
-                  valueListenable: stows.editorFingerDrawing,
-                  builder: (context, value, child) {
-                    return ToolbarIconButton(
-                      tooltip: t.editor.toolbar.toggleFingerDrawing,
-                      selected: value,
-                      enabled: !widget.readOnly,
-                      onPressed: widget.toggleFingerDrawing,
-                      padding: buttonPadding,
-                      child: const Icon(CupertinoIcons.hand_draw),
-                    );
-                  },
-                ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.fullscreen,
-                selected: DynamicMaterialApp.isFullscreen,
-                enabled: !widget.readOnly,
-                onPressed: toggleFullscreen,
-                padding: buttonPadding,
-                child: AdaptiveIcon(
-                  icon: DynamicMaterialApp.isFullscreen
-                      ? Icons.fullscreen_exit
-                      : Icons.fullscreen,
-                  cupertinoIcon: DynamicMaterialApp.isFullscreen
-                      ? CupertinoIcons.fullscreen_exit
-                      : CupertinoIcons.fullscreen,
-                ),
-              ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.undo,
-                enabled: !widget.readOnly && widget.isUndoPossible,
-                onPressed: widget.undo,
-                padding: buttonPadding,
-                child: const AdaptiveIcon(
-                  icon: Icons.undo,
-                  cupertinoIcon: CupertinoIcons.arrow_uturn_left,
-                ),
-              ),
-              ToolbarIconButton(
-                tooltip: t.editor.toolbar.redo,
-                enabled: !widget.readOnly && widget.isRedoPossible,
-                onPressed: widget.redo,
-                padding: buttonPadding,
-                child: const AdaptiveIcon(
-                  icon: Icons.redo,
-                  cupertinoIcon: CupertinoIcons.arrow_uturn_right,
-                ),
-              ),
-              ToolbarIconButton(
-                key: _exportButtonKey,
-                tooltip: t.editor.toolbar.export,
-                selected: false,
-                enabled: !widget.readOnly,
-                onPressed: _openExportBubble,
-                padding: buttonPadding,
-                child: const AdaptiveIcon(
-                  icon: Icons.share,
-                  cupertinoIcon: CupertinoIcons.share,
-                ),
-              ),
-            ],
+            children: orderedChildren,
           ),
         ),
       ),
