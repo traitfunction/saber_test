@@ -2657,7 +2657,6 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       axis: stows.editorScrollAxis.value,
       yRatio: yRatio,
       transformationController: _transformationController,
-      ),
     );
     setState(() {});
   }
@@ -2771,7 +2770,6 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         autosaveAfterDelay();
       }),
       transformationController: _transformationController,
-      ),
     );
   }
 

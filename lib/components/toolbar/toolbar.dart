@@ -102,7 +102,7 @@ class _ToolbarState extends State<Toolbar> {
   final _eraserButtonKey = GlobalKey();
   final _exportButtonKey = GlobalKey();
 
-  late List<PenSlot> _penSlots = PenSlot.decodeList(stows.penSlotsJson.value);
+  late final _penSlots = PenSlot.decodeList(stows.penSlotsJson.value);
   String? _activeSlotId;
   final _slotKeys = <String, GlobalKey>{};
 

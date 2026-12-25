@@ -178,7 +178,7 @@ class _RegionCaptureOverlayState extends State<RegionCaptureOverlay> {
 }
 
 class _CaptureMaskPainter extends CustomPainter {
-  _CaptureMaskPainter({required this.selection, required this.borderColor});
+  new({required this.selection, required this.borderColor});
 
   final Rect? selection;
   final Color borderColor;
