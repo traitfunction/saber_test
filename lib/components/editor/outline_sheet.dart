@@ -3,7 +3,7 @@ import 'package:saber/data/editor/note_outline.dart';
 
 /// Adaptive Outline & Bookmarks sheet/panel for EXP-02 & EXP-03.
 class OutlineSheet extends StatefulWidget {
-  const OutlineSheet({
+  const new({
     super.key,
     required this.outline,
     required this.currentPageIndex,
@@ -42,11 +42,11 @@ class _OutlineSheetState extends State<OutlineSheet>
   ];
 
   late final TabController _tabController;
-  final TextEditingController _searchController = TextEditingController();
-  final Set<String> _expandedIds = <String>{};
-  String _query = '';
-  bool _isReloading = false;
-  bool _allExpanded = false;
+  final _searchController = TextEditingController();
+  final _expandedIds = <String>{};
+  var _query = '';
+  var _isReloading = false;
+  var _allExpanded = false;
 
   @override
   void initState() {
@@ -269,7 +269,7 @@ class _OutlineSheetState extends State<OutlineSheet>
                                 }
                               }
                             });
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(this.context).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   count > 0

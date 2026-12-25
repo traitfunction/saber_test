@@ -3,7 +3,6 @@ import 'dart:collection';
 import 'dart:math';
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:keybinder/keybinder.dart';
@@ -78,6 +77,11 @@ class CanvasGestureDetector extends StatefulWidget {
 
   static const kMinScale = 0.3;
   static const kMaxScale = 10.0;
+
+  /// Clears cached scroll/zoom transform for [filePath] (e.g. on axis change).
+  static void clearTransformCache(String filePath) {
+    CanvasTransformCache.remove(filePath);
+  }
 
   static double getTopOfPage({
     required int pageIndex,

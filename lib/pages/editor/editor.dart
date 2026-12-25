@@ -135,9 +135,9 @@ class EditorState extends State<Editor> {
   }
 
   /// Jump history stack for returning after clicking a bookmark/outline item.
-  final List<_JumpLocation> _jumpBackStack = <_JumpLocation>[];
+  final _jumpBackStack = <_JumpLocation>[];
   Timer? _jumpBackHideTimer;
-  bool _showJumpBackPill = false;
+  var _showJumpBackPill = false;
 
   var history = EditorHistory();
 
@@ -2157,7 +2157,7 @@ class EditorState extends State<Editor> {
     if (stows.editorScrollAxis.value == axis) return;
     final preservedPage = currentPageIndex;
     stows.editorScrollAxis.value = axis;
-    CanvasTransformCache.remove(coreInfo.filePath);
+    CanvasGestureDetector.clearTransformCache(coreInfo.filePath);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -2530,7 +2530,7 @@ class EditorState extends State<Editor> {
 }
 
 class _JumpLocation {
-  const _JumpLocation({required this.pageIndex, required this.transform});
+  const new({required this.pageIndex, required this.transform});
 
   final int pageIndex;
   final Matrix4 transform;

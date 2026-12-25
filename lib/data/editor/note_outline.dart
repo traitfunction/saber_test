@@ -4,7 +4,7 @@ enum NoteOutlineSource { pdf, user }
 
 /// Pure Dart, isolate-safe bookmark / outline node stored in [EditorCoreInfo].
 class NoteOutlineNode {
-  NoteOutlineNode({
+  new({
     required this.id,
     required this.title,
     required this.targetPageIndex,
@@ -58,7 +58,7 @@ class NoteOutlineNode {
     if (children.isNotEmpty) 'ch': children.map((c) => c.toJson()).toList(),
   };
 
-  factory NoteOutlineNode.fromJson(Map<String, dynamic> json) {
+  factory fromJson(Map<String, dynamic> json) {
     final sourceName = json['s'] as String?;
     final source = sourceName == NoteOutlineSource.user.name
         ? NoteOutlineSource.user
@@ -88,7 +88,7 @@ class NoteOutlineNode {
 }
 
 abstract final class NoteOutlineUtils {
-  static int _idCounter = 0;
+  static var _idCounter = 0;
 
   static String nextId(String prefix) {
     _idCounter += 1;
