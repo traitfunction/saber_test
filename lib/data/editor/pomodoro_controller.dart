@@ -248,9 +248,9 @@ class PomodoroController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPosition(Offset next) {
+  void setPosition(Offset next, {bool notify = true}) {
     _position = next;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   void setMinutes(int minutes) {

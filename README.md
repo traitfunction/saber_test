@@ -1,3 +1,13 @@
+# <img src="https://github.com/saber-notes/saber/raw/main/assets/icon/icon.png" width="30" height="30" alt="Logo"> Saber · 三星平板专用增强版（Galaxy Tab S8 + S Pen）
+
+> [!NOTE]
+> **当前分支 `exp/tabs8-main` 为三星平板专用定制版**，基于开源项目 [`saber-notes/saber`](https://github.com/saber-notes/saber)（GPL-3.0）构建。  
+> **本版新增功能与可反馈上游的通用模块由 Antigravity（Google DeepMind AI 助手）实现**，与 [`traitfunction`](https://github.com/traitfunction) 协作完成。  
+> - 三星平板专用完整功能说明：[README_TABS8.md](README_TABS8.md)  
+> - 已拆分的开源通用模块（`contrib/*` 分支，可直接向原作者提 PR）：[UPSTREAM_CONTRIBUTIONS.md](UPSTREAM_CONTRIBUTIONS.md)
+
+---
+
 # <img src="https://github.com/saber-notes/saber/raw/main/assets/icon/icon.png" width="30" height="30" alt="Logo"> Saber
 
 [<img src='https://github.com/saber-notes/saber/blob/main/assets_raw/badges/google-play-badge.svg'

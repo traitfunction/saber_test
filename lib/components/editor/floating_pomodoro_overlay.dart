@@ -1,16 +1,22 @@
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
+import 'dart:ui' show FontFeature, ImageFilter;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/components/editor/toast_bubble.dart';
 import 'package:saber/data/editor/pomodoro_controller.dart';
 
-/// Draggable floating Pomodoro overlay living inside the Editor [Stack].
+/// Draggable, theme-adaptive floating Pomodoro overlay living inside the
+/// Editor [Stack].
 ///
-/// - Collapsed: compact dark pill with mini ring, countdown, and play/pause dot.
-///   Dragging moves it anywhere inside the canvas; tapping expands it.
-/// - Expanded: rounded floating card with duration presets, +/-5m controls,
-///   task label, check-in / bookmark buttons, and a full session history tab.
+/// - Tracks pointer deltas synchronously with a local [_dragPos] accumulator so
+///   high-refresh-rate stylus input (e.g. 240Hz S Pen) drags 1:1 with zero lag
+///   or dropped events.
+/// - Adapts automatically to the active Material 3 [ColorScheme] (light/dark).
+/// - Collapsed: sleek frosted capsule with grip handle, mini progress ring,
+///   countdown, and quick play/pause button.
+/// - Expanded: glass card with duration presets, +/-5m fine-tuning, task label,
+///   check-in / bookmark buttons, and a persistent focus history tab.
 ///   Tapping outside does NOT dismiss it or reset the timer.
 class FloatingPomodoroOverlay extends StatefulWidget {
   const FloatingPomodoroOverlay({
@@ -28,13 +34,15 @@ class FloatingPomodoroOverlay extends StatefulWidget {
 }
 
 class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
-  static const double _pillWidth = 148;
-  static const double _pillHeight = 46;
-  static const double _panelWidth = 336;
-  static const double _panelEstimatedHeight = 418;
+  static const double _pillWidth = 172;
+  static const double _pillHeight = 48;
+  static const double _panelWidth = 342;
+  static const double _panelEstimatedHeight = 436;
   static const double _edgePad = 12;
 
   int _tabIndex = 0; // 0 = timer, 1 = records
+  Offset? _dragPos;
+  bool _dragging = false;
 
   String _formatClock(Duration d) {
     final total = d.inSeconds.clamp(0, 99 * 3600);
@@ -66,6 +74,30 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
       raw.dx.clamp(_edgePad, maxX),
       raw.dy.clamp(_edgePad, maxY),
     );
+  }
+
+  void _startDrag(Offset currentPos) {
+    _dragging = true;
+    _dragPos = currentPos;
+  }
+
+  void _updateDrag(Offset delta, Size bounds, double w, double h) {
+    final base = _dragPos ?? widget.controller.position ?? Offset.zero;
+    final next = _clampPos(base + delta, bounds, w, h);
+    _dragPos = next;
+    widget.controller.setPosition(next, notify: false);
+    setState(() {});
+  }
+
+  void _endDrag() {
+    if (!_dragging) return;
+    _dragging = false;
+    final settled = _dragPos;
+    _dragPos = null;
+    if (settled != null) {
+      widget.controller.setPosition(settled, notify: false);
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _editLabel(BuildContext context) async {
@@ -125,9 +157,38 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
     }
   }
 
+  _PomodoroPalette _paletteOf(BuildContext context) {
+    final cs = ColorScheme.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return _PomodoroPalette(
+      isDark: isDark,
+      primary: cs.primary,
+      tertiary: cs.tertiary,
+      onPrimary: cs.onPrimary,
+      primaryContainer: cs.primaryContainer,
+      onPrimaryContainer: cs.onPrimaryContainer,
+      onSurface: cs.onSurface,
+      onSurfaceVariant: cs.onSurfaceVariant,
+      outlineVariant: cs.outlineVariant,
+      surfaceStart: (isDark ? cs.surfaceContainerHigh : cs.surface)
+          .withValues(alpha: isDark ? 0.90 : 0.93),
+      surfaceEnd: (isDark ? cs.surfaceContainer : cs.surfaceContainerLow)
+          .withValues(alpha: isDark ? 0.88 : 0.90),
+      tonalBg: cs.surfaceContainerHighest
+          .withValues(alpha: isDark ? 0.50 : 0.68),
+      border: cs.outlineVariant.withValues(alpha: isDark ? 0.45 : 0.78),
+      shadow: Colors.black.withValues(alpha: isDark ? 0.42 : 0.14),
+      ringTrack: cs.outlineVariant.withValues(alpha: isDark ? 0.45 : 0.55),
+      doneStart: isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A),
+      doneEnd: isDark ? const Color(0xFF22C55E) : const Color(0xFF15803D),
+      errorText: cs.error,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
+    final palette = _paletteOf(context);
     return ListenableBuilder(
       listenable: ctrl,
       builder: (context, _) {
@@ -145,7 +206,8 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               math.max(_edgePad, bounds.width - w - _edgePad),
               _edgePad + 8,
             );
-            final pos = _clampPos(ctrl.position ?? defaultPos, bounds, w, h);
+            final rawPos = _dragPos ?? ctrl.position ?? defaultPos;
+            final pos = _clampPos(rawPos, bounds, w, h);
 
             return Stack(
               children: [
@@ -154,8 +216,22 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                   top: pos.dy,
                   width: w,
                   child: ctrl.expanded
-                      ? _buildExpandedCard(context, ctrl, bounds, w, h, pos)
-                      : _buildCollapsedPill(context, ctrl, bounds, pos),
+                      ? _buildExpandedCard(
+                          context,
+                          ctrl,
+                          palette,
+                          bounds,
+                          w,
+                          h,
+                          pos,
+                        )
+                      : _buildCollapsedPill(
+                          context,
+                          ctrl,
+                          palette,
+                          bounds,
+                          pos,
+                        ),
                 ),
               ],
             );
@@ -168,94 +244,118 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
   Widget _buildCollapsedPill(
     BuildContext context,
     PomodoroController ctrl,
+    _PomodoroPalette p,
     Size bounds,
     Offset pos,
   ) {
     final accent = ctrl.finished
-        ? const Color(0xFF34D399)
-        : (ctrl.running ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8));
+        ? p.doneStart
+        : (ctrl.running ? p.primary : p.onSurfaceVariant);
+
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
       onTap: () => ctrl.setExpanded(true),
-      onPanUpdate: (details) {
-        final next = _clampPos(
-          pos + details.delta,
-          bounds,
-          _pillWidth,
-          _pillHeight,
-        );
-        ctrl.setPosition(next);
-      },
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          height: _pillHeight,
-          padding: const EdgeInsets.only(left: 10, right: 6),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xF00F172A), Color(0xF01E293B)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+      onPanStart: (_) => _startDrag(pos),
+      onPanUpdate: (d) =>
+          _updateDrag(d.delta, bounds, _pillWidth, _pillHeight),
+      onPanEnd: (_) => _endDrag(),
+      onPanCancel: _endDrag,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: [
+            BoxShadow(
+              color: p.shadow,
+              blurRadius: _dragging ? 20 : 14,
+              offset: Offset(0, _dragging ? 8 : 5),
             ),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: accent.withValues(alpha: ctrl.running ? 0.72 : 0.35),
-              width: 1.2,
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                height: _pillHeight,
+                padding: const EdgeInsets.only(left: 8, right: 6),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [p.surfaceStart, p.surfaceEnd],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: (ctrl.running || ctrl.finished || _dragging)
+                        ? accent.withValues(alpha: p.isDark ? 0.65 : 0.55)
+                        : p.border,
+                    width: _dragging ? 1.5 : 1.15,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.drag_indicator_rounded,
+                      size: 16,
+                      color: p.onSurfaceVariant.withValues(alpha: 0.7),
+                    ),
+                    const SizedBox(width: 2),
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CustomPaint(
+                        painter: _RingPainter(
+                          progress: ctrl.progress,
+                          strokeWidth: 3.0,
+                          finished: ctrl.finished,
+                          trackColor: p.ringTrack,
+                          startColor: p.primary,
+                          endColor: p.tertiary,
+                          doneStart: p.doneStart,
+                          doneEnd: p.doneEnd,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _formatClock(ctrl.remaining),
+                        style: TextStyle(
+                          color: p.onSurface,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: ctrl.toggleRun,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: p.isDark ? 0.22 : 0.14),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          ctrl.running
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: accent,
+                          size: 19,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x45000000),
-                blurRadius: 14,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 24,
-                height: 24,
-                child: CustomPaint(
-                  painter: _RingPainter(
-                    progress: ctrl.progress,
-                    strokeWidth: 3.0,
-                    finished: ctrl.finished,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _formatClock(ctrl.remaining),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    letterSpacing: 0.4,
-                  ),
-                ),
-              ),
-              InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: ctrl.toggleRun,
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.2),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    ctrl.running
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                    color: accent,
-                    size: 18,
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),
@@ -265,117 +365,161 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
   Widget _buildExpandedCard(
     BuildContext context,
     PomodoroController ctrl,
+    _PomodoroPalette p,
     Size bounds,
     double w,
     double h,
     Offset pos,
   ) {
     final stats = ctrl.stats();
-    return Material(
-      color: Colors.transparent,
-      child: Container(
-        constraints: BoxConstraints(maxHeight: h),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFA0F172A), Color(0xFA1E293B), Color(0xFA172554)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: p.shadow,
+            blurRadius: _dragging ? 30 : 22,
+            offset: Offset(0, _dragging ? 14 : 10),
           ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: const Color(0x387DD3FC),
-            width: 1.1,
-          ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 24,
-              offset: Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Draggable header
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanUpdate: (details) {
-                ctrl.setPosition(_clampPos(pos + details.delta, bounds, w, h));
-              },
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.timer_outlined,
-                      size: 17,
-                      color: Color(0xFF7DD3FC),
-                    ),
-                    const SizedBox(width: 6),
-                    const Text(
-                      '专注番茄钟',
-                      style: TextStyle(
-                        color: Color(0xFFF8FAFC),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    // Segmented switch
-                    _HeaderTab(
-                      label: '计时',
-                      active: _tabIndex == 0,
-                      onTap: () => setState(() => _tabIndex = 0),
-                    ),
-                    const SizedBox(width: 4),
-                    _HeaderTab(
-                      label: '记录 ${stats.totalCount}',
-                      active: _tabIndex == 1,
-                      onTap: () => setState(() => _tabIndex = 1),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: '收起为悬浮球',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 30,
-                        height: 30,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(
-                        Icons.remove_rounded,
-                        color: Color(0xFFCBD5E1),
-                        size: 20,
-                      ),
-                      onPressed: () => ctrl.setExpanded(false),
-                    ),
-                    IconButton(
-                      tooltip: '隐藏时钟',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 30,
-                        height: 30,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        color: Color(0xFFCBD5E1),
-                        size: 18,
-                      ),
-                      onPressed: ctrl.close,
-                    ),
-                  ],
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              constraints: BoxConstraints(maxHeight: h),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [p.surfaceStart, p.surfaceEnd],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: _dragging
+                      ? p.primary.withValues(alpha: 0.6)
+                      : p.border,
+                  width: _dragging ? 1.4 : 1.1,
                 ),
               ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Draggable top handle + header bar
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    dragStartBehavior: DragStartBehavior.down,
+                    onPanStart: (_) => _startDrag(pos),
+                    onPanUpdate: (d) => _updateDrag(d.delta, bounds, w, h),
+                    onPanEnd: (_) => _endDrag(),
+                    onPanCancel: _endDrag,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 6),
+                        Container(
+                          width: 34,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: p.onSurfaceVariant.withValues(alpha: 0.28),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 6, 8, 8),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: p.primaryContainer,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  Icons.timer_outlined,
+                                  size: 16,
+                                  color: p.onPrimaryContainer,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '专注番茄钟',
+                                style: TextStyle(
+                                  color: p.onSurface,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const Spacer(),
+                              _HeaderTab(
+                                label: '计时',
+                                active: _tabIndex == 0,
+                                palette: p,
+                                onTap: () => setState(() => _tabIndex = 0),
+                              ),
+                              const SizedBox(width: 4),
+                              _HeaderTab(
+                                label: '记录 ${stats.totalCount}',
+                                active: _tabIndex == 1,
+                                palette: p,
+                                onTap: () => setState(() => _tabIndex = 1),
+                              ),
+                              const SizedBox(width: 2),
+                              IconButton(
+                                tooltip: '收起为悬浮球',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 30,
+                                  height: 30,
+                                ),
+                                padding: EdgeInsets.zero,
+                                icon: Icon(
+                                  Icons.remove_rounded,
+                                  color: p.onSurfaceVariant,
+                                  size: 20,
+                                ),
+                                onPressed: () => ctrl.setExpanded(false),
+                              ),
+                              IconButton(
+                                tooltip: '隐藏时钟',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 30,
+                                  height: 30,
+                                ),
+                                padding: EdgeInsets.zero,
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  color: p.onSurfaceVariant,
+                                  size: 18,
+                                ),
+                                onPressed: ctrl.close,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.border.withValues(alpha: 0.6)),
+                  Flexible(
+                    child: _tabIndex == 0
+                        ? _buildTimerTab(context, ctrl, palette: p, stats: stats)
+                        : _buildRecordsTab(
+                            context,
+                            ctrl,
+                            palette: p,
+                            stats: stats,
+                          ),
+                  ),
+                ],
+              ),
             ),
-            const Divider(height: 1, color: Color(0x1FFFFFFF)),
-            Flexible(
-              child: _tabIndex == 0
-                  ? _buildTimerTab(context, ctrl, stats)
-                  : _buildRecordsTab(context, ctrl, stats),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -383,9 +527,11 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
 
   Widget _buildTimerTab(
     BuildContext context,
-    PomodoroController ctrl,
-    PomodoroStats stats,
-  ) {
+    PomodoroController ctrl, {
+    required _PomodoroPalette palette,
+    required PomodoroStats stats,
+  }) {
+    final p = palette;
     final statusText = ctrl.finished
         ? '本轮完成 🎉'
         : (ctrl.running
@@ -407,19 +553,19 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
             borderRadius: BorderRadius.circular(999),
             onTap: () => _editLabel(context),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
-                color: const Color(0x14FFFFFF),
+                color: p.tonalBg,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: const Color(0x22FFFFFF)),
+                border: Border.all(color: p.border.withValues(alpha: 0.6)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.label_outline_rounded,
-                    size: 13,
-                    color: Color(0xFF7DD3FC),
+                    size: 13.5,
+                    color: p.primary,
                   ),
                   const SizedBox(width: 5),
                   ConstrainedBox(
@@ -428,32 +574,38 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                       ctrl.effectiveLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFFE2E8F0),
+                      style: TextStyle(
+                        color: p.onSurface,
                         fontSize: 12,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Icon(
+                  Icon(
                     Icons.edit_rounded,
-                    size: 11,
-                    color: Color(0xFF94A3B8),
+                    size: 11.5,
+                    color: p.onSurfaceVariant,
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           // Circular ring
           SizedBox(
-            width: 136,
-            height: 136,
+            width: 142,
+            height: 142,
             child: CustomPaint(
               painter: _RingPainter(
                 progress: ctrl.progress,
-                strokeWidth: 9.0,
+                strokeWidth: 9.5,
                 finished: ctrl.finished,
+                trackColor: p.ringTrack,
+                startColor: p.primary,
+                endColor: p.tertiary,
+                doneStart: p.doneStart,
+                doneEnd: p.doneEnd,
               ),
               child: Center(
                 child: Column(
@@ -461,22 +613,20 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                   children: [
                     Text(
                       _formatClock(ctrl.remaining),
-                      style: const TextStyle(
-                        color: Color(0xFFF8FAFC),
-                        fontSize: 30,
+                      style: TextStyle(
+                        color: p.onSurface,
+                        fontSize: 31,
                         fontWeight: FontWeight.w700,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       statusText,
                       style: TextStyle(
-                        color: ctrl.finished
-                            ? const Color(0xFF6EE7B7)
-                            : const Color(0xFF94A3B8),
+                        color: ctrl.finished ? p.doneStart : p.onSurfaceVariant,
                         fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -484,7 +634,7 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           // Presets + -5 / +5
           Wrap(
             alignment: WrapAlignment.center,
@@ -494,17 +644,20 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               _DurationChip(
                 label: '-5',
                 selected: false,
+                palette: p,
                 onTap: () => ctrl.adjustMinutes(-5),
               ),
               for (final m in const [15, 25, 45, 60])
                 _DurationChip(
                   label: '${m}m',
                   selected: ctrl.plannedMinutes == m,
+                  palette: p,
                   onTap: () => ctrl.setMinutes(m),
                 ),
               _DurationChip(
                 label: '+5',
                 selected: false,
+                palette: p,
                 onTap: () => ctrl.adjustMinutes(5),
               ),
             ],
@@ -516,13 +669,11 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: ctrl.finished
-                        ? const Color(0xFF34D399)
-                        : const Color(0xFF38BDF8),
-                    foregroundColor: const Color(0xFF0F172A),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    backgroundColor: ctrl.finished ? p.doneStart : p.primary,
+                    foregroundColor: ctrl.finished ? Colors.white : p.onPrimary,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   onPressed: ctrl.toggleRun,
@@ -542,12 +693,14 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               _GhostIconButton(
                 tooltip: '重置',
                 icon: Icons.refresh_rounded,
+                palette: p,
                 onTap: ctrl.reset,
               ),
               const SizedBox(width: 6),
               _GhostIconButton(
                 tooltip: '手动打卡并记录',
                 icon: Icons.check_circle_outline_rounded,
+                palette: p,
                 onTap: () {
                   final ok = ctrl.logAndReset();
                   ToastBubble.show(
@@ -561,6 +714,7 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               _GhostIconButton(
                 tooltip: '在当前页添加书签',
                 icon: Icons.bookmark_add_outlined,
+                palette: p,
                 onTap: () {
                   final mins =
                       ((ctrl.totalDuration - ctrl.remaining).inSeconds / 60)
@@ -574,31 +728,32 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
             ],
           ),
           const SizedBox(height: 10),
-          // Mini stats footer (tap to open records)
+          // Mini stats footer
           InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             onTap: () => setState(() => _tabIndex = 1),
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0x12FFFFFF),
-                borderRadius: BorderRadius.circular(10),
+                color: p.tonalBg,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.insights_rounded,
-                    size: 13,
-                    color: Color(0xFF7DD3FC),
+                    size: 14,
+                    color: p.primary,
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 6),
                   Text(
                     '今日 ${stats.todayCount} 轮 · ${stats.todayMinutes} 分钟 · 连续 ${stats.streakDays} 天',
-                    style: const TextStyle(
-                      color: Color(0xFFCBD5E1),
+                    style: TextStyle(
+                      color: p.onSurfaceVariant,
                       fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ],
@@ -612,9 +767,11 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
 
   Widget _buildRecordsTab(
     BuildContext context,
-    PomodoroController ctrl,
-    PomodoroStats stats,
-  ) {
+    PomodoroController ctrl, {
+    required _PomodoroPalette palette,
+    required PomodoroStats stats,
+  }) {
+    final p = palette;
     final records = ctrl.records;
     final totalHours = (stats.totalMinutes / 60).toStringAsFixed(1);
     return Padding(
@@ -628,47 +785,51 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                 title: '今日',
                 value: '${stats.todayMinutes}m',
                 sub: '${stats.todayCount} 轮',
+                palette: p,
               ),
               const SizedBox(width: 8),
               _StatBox(
                 title: '累计',
                 value: '${totalHours}h',
                 sub: '${stats.totalCount} 轮',
+                palette: p,
               ),
               const SizedBox(width: 8),
               _StatBox(
                 title: '连续',
                 value: '${stats.streakDays}天',
                 sub: '打卡',
+                palette: p,
               ),
             ],
           ),
           const SizedBox(height: 10),
           Flexible(
             child: records.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 28),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Text(
                       '暂无专注记录\n完成一轮番茄钟或点击「✓ 打卡」会自动保存在这里',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: Color(0xFF94A3B8),
+                        color: p.onSurfaceVariant,
                         fontSize: 12.5,
                         height: 1.5,
                       ),
                     ),
                   )
                 : ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
+                    constraints: const BoxConstraints(maxHeight: 224),
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: records.length,
-                      separatorBuilder: (_, _) => const Divider(
+                      separatorBuilder: (_, _) => Divider(
                         height: 1,
-                        color: Color(0x18FFFFFF),
+                        color: p.border.withValues(alpha: 0.45),
                       ),
                       itemBuilder: (context, index) {
                         final r = records[index];
+                        final badgeColor = r.completed ? p.doneStart : p.primary;
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 7),
                           child: Row(
@@ -678,12 +839,10 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                                 height: 8,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: r.completed
-                                      ? const Color(0xFF34D399)
-                                      : const Color(0xFF38BDF8),
+                                  color: badgeColor,
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 9),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -692,29 +851,43 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                                       r.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Color(0xFFF1F5F9),
+                                      style: TextStyle(
+                                        color: p.onSurface,
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                     Text(
                                       '${_formatDateTime(r.endedAt)} · ${r.completed ? "已完成" : "手动打卡"}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF94A3B8),
+                                      style: TextStyle(
+                                        color: p.onSurfaceVariant,
                                         fontSize: 11,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                              Text(
-                                '${r.durationMinutes}m',
-                                style: const TextStyle(
-                                  color: Color(0xFF7DD3FC),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: [FontFeature.tabularFigures()],
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: badgeColor.withValues(
+                                    alpha: p.isDark ? 0.20 : 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${r.durationMinutes}m',
+                                  style: TextStyle(
+                                    color: badgeColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
                               IconButton(
@@ -724,10 +897,12 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
                                   height: 26,
                                 ),
                                 padding: EdgeInsets.zero,
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.close_rounded,
                                   size: 14,
-                                  color: Color(0xFF64748B),
+                                  color: p.onSurfaceVariant.withValues(
+                                    alpha: 0.7,
+                                  ),
                                 ),
                                 onPressed: () => ctrl.deleteRecord(index),
                               ),
@@ -744,7 +919,7 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
               alignment: Alignment.centerRight,
               child: TextButton.icon(
                 style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFFFCA5A5),
+                  foregroundColor: p.errorText,
                   visualDensity: VisualDensity.compact,
                 ),
                 onPressed: () => _confirmClearRecords(context),
@@ -759,35 +934,83 @@ class _FloatingPomodoroOverlayState extends State<FloatingPomodoroOverlay> {
   }
 }
 
+class _PomodoroPalette {
+  const _PomodoroPalette({
+    required this.isDark,
+    required this.primary,
+    required this.tertiary,
+    required this.onPrimary,
+    required this.primaryContainer,
+    required this.onPrimaryContainer,
+    required this.onSurface,
+    required this.onSurfaceVariant,
+    required this.outlineVariant,
+    required this.surfaceStart,
+    required this.surfaceEnd,
+    required this.tonalBg,
+    required this.border,
+    required this.shadow,
+    required this.ringTrack,
+    required this.doneStart,
+    required this.doneEnd,
+    required this.errorText,
+  });
+
+  final bool isDark;
+  final Color primary;
+  final Color tertiary;
+  final Color onPrimary;
+  final Color primaryContainer;
+  final Color onPrimaryContainer;
+  final Color onSurface;
+  final Color onSurfaceVariant;
+  final Color outlineVariant;
+  final Color surfaceStart;
+  final Color surfaceEnd;
+  final Color tonalBg;
+  final Color border;
+  final Color shadow;
+  final Color ringTrack;
+  final Color doneStart;
+  final Color doneEnd;
+  final Color errorText;
+}
+
 class _HeaderTab extends StatelessWidget {
   const _HeaderTab({
     required this.label,
     required this.active,
+    required this.palette,
     required this.onTap,
   });
 
   final String label;
   final bool active;
+  final _PomodoroPalette palette;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final p = palette;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
         decoration: BoxDecoration(
-          color: active ? const Color(0x3338BDF8) : const Color(0x12FFFFFF),
+          color: active ? p.primaryContainer : p.tonalBg,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: active ? const Color(0xFF38BDF8) : const Color(0x20FFFFFF),
+            color: active
+                ? p.primary.withValues(alpha: 0.45)
+                : p.border.withValues(alpha: 0.4),
             width: 0.9,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: active ? const Color(0xFF7DD3FC) : const Color(0xFFCBD5E1),
+            color: active ? p.onPrimaryContainer : p.onSurfaceVariant,
             fontSize: 11,
             fontWeight: FontWeight.w600,
           ),
@@ -801,30 +1024,36 @@ class _DurationChip extends StatelessWidget {
   const _DurationChip({
     required this.label,
     required this.selected,
+    required this.palette,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
+  final _PomodoroPalette palette;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final p = palette;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
         decoration: BoxDecoration(
-          color: selected ? const Color(0x3838BDF8) : const Color(0x14FFFFFF),
+          color: selected ? p.primaryContainer : p.tonalBg,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: selected ? const Color(0xFF38BDF8) : const Color(0x24FFFFFF),
+            color: selected
+                ? p.primary.withValues(alpha: 0.55)
+                : p.border.withValues(alpha: 0.5),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? const Color(0xFF7DD3FC) : const Color(0xFFE2E8F0),
+            color: selected ? p.onPrimaryContainer : p.onSurface,
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
           ),
@@ -838,29 +1067,32 @@ class _GhostIconButton extends StatelessWidget {
   const _GhostIconButton({
     required this.tooltip,
     required this.icon,
+    required this.palette,
     required this.onTap,
   });
 
   final String tooltip;
   final IconData icon;
+  final _PomodoroPalette palette;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final p = palette;
     return Tooltip(
       message: tooltip,
       child: InkWell(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          width: 38,
-          height: 38,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
-            color: const Color(0x16FFFFFF),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: const Color(0x22FFFFFF)),
+            color: p.tonalBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.border.withValues(alpha: 0.55)),
           ),
-          child: Icon(icon, size: 18, color: const Color(0xFFE2E8F0)),
+          child: Icon(icon, size: 18.5, color: p.onSurface),
         ),
       ),
     );
@@ -872,41 +1104,48 @@ class _StatBox extends StatelessWidget {
     required this.title,
     required this.value,
     required this.sub,
+    required this.palette,
   });
 
   final String title;
   final String value;
   final String sub;
+  final _PomodoroPalette palette;
 
   @override
   Widget build(BuildContext context) {
+    final p = palette;
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
         decoration: BoxDecoration(
-          color: const Color(0x14FFFFFF),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0x1EFFFFFF)),
+          color: p.tonalBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.border.withValues(alpha: 0.45)),
         ),
         child: Column(
           children: [
             Text(
               title,
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+              style: TextStyle(color: p.onSurfaceVariant, fontSize: 10.5),
             ),
             const SizedBox(height: 2),
             Text(
               value,
-              style: const TextStyle(
-                color: Color(0xFFF8FAFC),
-                fontSize: 16,
+              style: TextStyle(
+                color: p.onSurface,
+                fontSize: 16.5,
                 fontWeight: FontWeight.w700,
-                fontFeatures: [FontFeature.tabularFigures()],
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
             Text(
               sub,
-              style: const TextStyle(color: Color(0xFF7DD3FC), fontSize: 10.5),
+              style: TextStyle(
+                color: p.primary,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),
@@ -920,11 +1159,21 @@ class _RingPainter extends CustomPainter {
     required this.progress,
     required this.strokeWidth,
     required this.finished,
+    required this.trackColor,
+    required this.startColor,
+    required this.endColor,
+    required this.doneStart,
+    required this.doneEnd,
   });
 
   final double progress;
   final double strokeWidth;
   final bool finished;
+  final Color trackColor;
+  final Color startColor;
+  final Color endColor;
+  final Color doneStart;
+  final Color doneEnd;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -935,10 +1184,11 @@ class _RingPainter extends CustomPainter {
     final bgPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
-      ..color = const Color(0x3394A3B8);
+      ..color = trackColor;
     canvas.drawCircle(center, radius, bgPaint);
 
-    final sweep = (finished ? 1.0 : (1.0 - progress)).clamp(0.0, 1.0) * 2 * math.pi;
+    final sweep =
+        (finished ? 1.0 : (1.0 - progress)).clamp(0.0, 1.0) * 2 * math.pi;
     if (sweep <= 0.001) return;
 
     final fgPaint = Paint()
@@ -946,9 +1196,7 @@ class _RingPainter extends CustomPainter {
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..shader = LinearGradient(
-        colors: finished
-            ? const [Color(0xFF34D399), Color(0xFF10B981)]
-            : const [Color(0xFF38BDF8), Color(0xFF818CF8)],
+        colors: finished ? [doneStart, doneEnd] : [startColor, endColor],
       ).createShader(rect);
 
     canvas.drawArc(rect, -math.pi / 2, sweep, false, fgPaint);
@@ -958,5 +1206,8 @@ class _RingPainter extends CustomPainter {
   bool shouldRepaint(covariant _RingPainter oldDelegate) =>
       oldDelegate.progress != progress ||
       oldDelegate.strokeWidth != strokeWidth ||
-      oldDelegate.finished != finished;
+      oldDelegate.finished != finished ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.startColor != startColor ||
+      oldDelegate.endColor != endColor;
 }
