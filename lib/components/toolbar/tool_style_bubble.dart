@@ -89,6 +89,46 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       0xFFBACDD9, // 雾薄荷
       0xFFBFC7D5, // 冷灰蓝
     ]),
+    _PaletteGroup('日系墨水', [
+      0xFF1F2D3D, // 雾雨深墨
+      0xFF284B7A, // 绀碧蓝
+      0xFF3E78A8, // 露草蓝
+      0xFF2F6B6B, // 孔雀青
+      0xFF3B6E4C, // 竹林绿
+      0xFF6B4C7A, // 紫式部
+      0xFFB8434A, // 红叶绯
+      0xFFC96A2B, // 夕烧橙
+    ]),
+    _PaletteGroup('复古咖啡', [
+      0xFF2C221E, // 浓缩黑咖
+      0xFF5C4033, // 烘焙胡桃
+      0xFF8C6239, // 焦糖拿铁
+      0xFFB68D65, // 燕麦驼
+      0xFF6B705C, // 复古苔绿
+      0xFF3D5A5B, // 墨绿松石
+      0xFF8D4B43, // 铁锈砖红
+      0xFFC08552, // 琥珀蜂蜜
+    ]),
+    _PaletteGroup('日系马克', [
+      0xFFFDE68A, // 奶油柠檬
+      0xFFFBCFE8, // 樱花淡粉
+      0xFFFED7AA, // 蜜桃橘
+      0xFFBBF7D0, // 薄荷苏打
+      0xFFBAE6FD, // 晴空冰蓝
+      0xFFDDD6FE, // 薰衣草雾
+      0xFFE5E7EB, // 素净浅灰
+      0xFFFECACA, // 柔雾珊瑚
+    ]),
+    _PaletteGroup('深色夜读', [
+      0xFFECEFF4, // 雪霜白
+      0xFF88C0D0, // 极光青
+      0xFF81A1C1, // 冰川蓝
+      0xFFA3BE8C, // 极地苔绿
+      0xFFEBCB8B, // 暖砂黄
+      0xFFD08770, // 晚霞橙
+      0xFFBF616A, // 浆果红
+      0xFFB48EAD, // 暮光紫
+    ]),
   ];
 
   late var _activePalette = widget.kind == ToolBubbleKind.highlighter ? 2 : 0;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -9,6 +10,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as flutter_quill;
 import 'package:keybinder/keybinder.dart';
@@ -29,6 +31,7 @@ import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/editor/region_capture_overlay.dart';
+import 'package:saber/components/editor/toast_bubble.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
 import 'package:saber/components/theming/adaptive_icon.dart';
 import 'package:saber/components/theming/dynamic_material_app.dart';
@@ -153,9 +156,11 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   Timer? _hoverIdleTimer;
   final _bodyStackKey = GlobalKey();
 
-  /// Region screenshot capture overlay state + quick-paste fallback.
+  /// Region screenshot capture overlay state + fast in-app clipboard slot.
   var _isCapturingRegion = false;
   Uint8List? _lastCapturedPng;
+  var _preferInAppCapture = false;
+  final _canvasRepaintKey = GlobalKey();
 
   var history = EditorHistory();
 
@@ -263,6 +268,10 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       unawaited(saveToFile());
+    } else if (state == AppLifecycleState.resumed) {
+      // Returning from another app: check the real system clipboard first on
+      // the next Paste tap in case the user copied an external image.
+      _preferInAppCapture = false;
     }
   }
 
@@ -1829,53 +1838,87 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   }
 
   Future paste() async {
+    // Fast path: if the user just copied a screenshot inside Saber without
+    // leaving the app, insert it directly without round-tripping a large PNG
+    // through Android's ContentProvider IPC.
+    if (_preferInAppCapture && _lastCapturedPng != null) {
+      await _pickPhotos([_PhotoInfo(_lastCapturedPng!, '.png')]);
+      if (mounted) {
+        ToastBubble.show(
+          context,
+          message: '已贴入截图',
+          icon: Icons.check_circle_outline,
+        );
+      }
+      return;
+    }
+
     /// Maps image formats to their file extension.
     const Map<SimpleFileFormat, String> formats = {
-      Formats.jpeg: '.jpeg',
       Formats.png: '.png',
+      Formats.jpeg: '.jpeg',
+      Formats.webp: '.webp',
       Formats.gif: '.gif',
-      Formats.tiff: '.tiff',
       Formats.bmp: '.bmp',
+      Formats.tiff: '.tiff',
       Formats.ico: '.ico',
       Formats.svg: '.svg',
-      Formats.webp: '.webp',
     };
 
-    final reader = await SystemClipboard.instance?.read();
     final List<_PhotoInfo> photoInfos = [];
-    final List<ReadProgress> progresses = [];
-
-    if (reader != null) {
-      for (final format in formats.keys) {
-        if (!reader.canProvide(format)) continue;
-        final progress = reader.getFile(format, (file) async {
-          final builder = BytesBuilder(copy: false);
-          await for (final chunk in file.getStream()) {
-            builder.add(chunk);
-          }
-
-          final bytes = builder.takeBytes();
-          if (bytes.isEmpty) {
-            log.warning('Pasted empty file: $file (${formats[format]})');
-            return;
-          }
-
-          final String extension;
-          if (file.fileName != null) {
-            extension = file.fileName!.substring(file.fileName!.lastIndexOf('.'));
+    try {
+      final reader = await SystemClipboard.instance?.read().timeout(
+        const Duration(milliseconds: 900),
+      );
+      if (reader != null) {
+        final completers = <Completer<void>>[];
+        for (final format in formats.keys) {
+          if (!reader.canProvide(format)) continue;
+          final done = Completer<void>();
+          completers.add(done);
+          final progress = reader.getFile(format, (file) async {
+            try {
+              final builder = BytesBuilder(copy: false);
+              await for (final chunk in file.getStream()) {
+                builder.add(chunk);
+              }
+              final bytes = builder.takeBytes();
+              if (bytes.isEmpty) {
+                log.warning('Pasted empty file: $file (${formats[format]})');
+                return;
+              }
+              final String extension;
+              if (file.fileName != null && file.fileName!.contains('.')) {
+                extension = file.fileName!.substring(
+                  file.fileName!.lastIndexOf('.'),
+                );
+              } else {
+                extension = formats[format]!;
+              }
+              photoInfos.add(_PhotoInfo(bytes, extension));
+            } catch (e) {
+              log.warning('Clipboard image read failed: $e');
+            } finally {
+              if (!done.isCompleted) done.complete();
+            }
+          });
+          if (progress == null) {
+            if (!done.isCompleted) done.complete();
           } else {
-            extension = formats[format]!;
+            // Only grab the first matching image format to avoid duplicate reads
+            // and multi-format IPC stalls on Samsung One UI.
+            break;
           }
-
-          photoInfos.add(_PhotoInfo(bytes, extension));
-        });
-        if (progress != null) progresses.add(progress);
+        }
+        if (completers.isNotEmpty) {
+          await Future.wait(completers.map((c) => c.future)).timeout(
+            const Duration(milliseconds: 1500),
+            onTimeout: () => const [],
+          );
+        }
       }
-
-      while (progresses.isNotEmpty) {
-        progresses.removeWhere((progress) => progress.fraction.value == 1);
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
+    } catch (e) {
+      log.fine('Clipboard read timed out or failed: $e');
     }
 
     if (photoInfos.isEmpty && _lastCapturedPng != null) {
@@ -1884,8 +1927,11 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
     if (photoInfos.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('剪贴板中暂无可粘贴的图片')),
+        ToastBubble.show(
+          context,
+          message: '剪贴板暂无图片',
+          icon: Icons.content_paste_off_outlined,
+          duration: const Duration(milliseconds: 1300),
         );
       }
       return;
@@ -2184,6 +2230,11 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       ),
     );
 
+    final Widget capturedCanvas = RepaintBoundary(
+      key: _canvasRepaintKey,
+      child: canvas,
+    );
+
     final Widget body;
     if (isToolbarVertical) {
       final editorToolbarAlignment = stows.editorToolbarAlignment.value;
@@ -2198,7 +2249,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
                   child: SafeArea(
                     left: editorToolbarAlignment != .left,
                     right: editorToolbarAlignment != .right,
-                    child: canvas,
+                    child: capturedCanvas,
                   ),
                 ),
                 readonlyBanner,
@@ -2216,7 +2267,7 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             child: SafeArea(
               top: editorToolbarAlignment != .up,
               bottom: editorToolbarAlignment != .down,
-              child: canvas,
+              child: capturedCanvas,
             ),
           ),
           toolbar,
@@ -2552,57 +2603,69 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
   ) async {
     try {
       final globalRect = selection.globalRect;
-      final targetPageIndex = selection.mode == RegionCaptureMode.fullPage
-          ? currentPageIndex
-          : (onWhichPageIsFocalPoint(globalRect.center) ?? currentPageIndex);
-      final page = coreInfo.pages[targetPageIndex];
-      final renderBox = page.renderBox;
-      if (renderBox == null) {
-        throw StateError('页面尚未完成渲染，请稍后再试');
+      final boundary = _canvasRepaintKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null || !boundary.hasSize) {
+        throw StateError('画布尚未准备好，请稍后再试');
       }
+
+      // Capture directly from the live GPU RepaintBoundary (no widget tree
+      // rebuild, no PDF re-rasterize, no 200ms export delay).
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final captureRatio = min(dpr, 1.75).clamp(1.0, 2.0);
+      final fullImage = await boundary.toImage(pixelRatio: captureRatio);
 
       final Rect cropRect;
       if (selection.mode == RegionCaptureMode.fullPage) {
-        cropRect = Offset.zero & page.size;
+        final pageBox = coreInfo.pages[currentPageIndex].renderBox;
+        if (pageBox != null && pageBox.hasSize) {
+          final tl = boundary.globalToLocal(pageBox.localToGlobal(Offset.zero));
+          final br = boundary.globalToLocal(
+            pageBox.localToGlobal(pageBox.size.bottomRight(Offset.zero)),
+          );
+          cropRect = Rect.fromLTRB(
+            tl.dx.clamp(0.0, boundary.size.width),
+            tl.dy.clamp(0.0, boundary.size.height),
+            br.dx.clamp(0.0, boundary.size.width),
+            br.dy.clamp(0.0, boundary.size.height),
+          );
+        } else {
+          cropRect = Offset.zero & boundary.size;
+        }
       } else {
-        final localTopLeft = renderBox.globalToLocal(globalRect.topLeft);
-        final localBottomRight = renderBox.globalToLocal(globalRect.bottomRight);
-        final cropLeft = localTopLeft.dx.clamp(0.0, page.size.width);
-        final cropTop = localTopLeft.dy.clamp(0.0, page.size.height);
-        final cropRight = localBottomRight.dx.clamp(0.0, page.size.width);
-        final cropBottom = localBottomRight.dy.clamp(0.0, page.size.height);
-        cropRect = Rect.fromLTRB(cropLeft, cropTop, cropRight, cropBottom);
+        final localTopLeft = boundary.globalToLocal(globalRect.topLeft);
+        final localBottomRight = boundary.globalToLocal(globalRect.bottomRight);
+        cropRect = Rect.fromLTRB(
+          localTopLeft.dx.clamp(0.0, boundary.size.width),
+          localTopLeft.dy.clamp(0.0, boundary.size.height),
+          localBottomRight.dx.clamp(0.0, boundary.size.width),
+          localBottomRight.dy.clamp(0.0, boundary.size.height),
+        );
       }
+
       if (cropRect.width < 4 || cropRect.height < 4) {
+        fullImage.dispose();
         throw StateError('选区未落在页面内');
       }
 
-      final pixelRatio = (2000.0 / page.size.longestSide).clamp(1.0, 2.5);
-      final fullImage = await EditorExporter.screenshotPage(
-        coreInfo: coreInfo,
-        pageIndex: targetPageIndex,
-        rasterizeAllStrokes: true,
-        pixelRatio: pixelRatio,
-      );
-
       final srcRect = Rect.fromLTRB(
-        cropRect.left * pixelRatio,
-        cropRect.top * pixelRatio,
-        cropRect.right * pixelRatio,
-        cropRect.bottom * pixelRatio,
+        cropRect.left * captureRatio,
+        cropRect.top * captureRatio,
+        cropRect.right * captureRatio,
+        cropRect.bottom * captureRatio,
       );
-      final outW = srcRect.width.round().clamp(1, 4096);
-      final outH = srcRect.height.round().clamp(1, 4096);
+      final outW = srcRect.width.round().clamp(1, 2800);
+      final outH = srcRect.height.round().clamp(1, 2800);
 
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
       if (selection.mode == RegionCaptureMode.lasso &&
           selection.globalLassoPoints.length >= 3) {
         final clipPts = selection.globalLassoPoints.map((gp) {
-          final lp = renderBox.globalToLocal(gp);
+          final lp = boundary.globalToLocal(gp);
           return Offset(
-            (lp.dx - cropRect.left) * pixelRatio,
-            (lp.dy - cropRect.top) * pixelRatio,
+            (lp.dx - cropRect.left) * captureRatio,
+            (lp.dy - cropRect.top) * captureRatio,
           );
         }).toList();
         canvas.clipPath(ui.Path()..addPolygon(clipPts, true));
@@ -2625,22 +2688,28 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
 
       if (action == RegionCaptureAction.copy) {
         _lastCapturedPng = bytes;
+        _preferInAppCapture = true;
         final clipboard = SystemClipboard.instance;
-        if (clipboard == null) throw StateError('系统剪贴板不可用');
-        final item = DataWriterItem()..add(Formats.png(bytes));
-        await clipboard.write([item]);
+        if (clipboard != null) {
+          // Write to Android system clipboard asynchronously so the UI responds
+          // instantly even while One UI indexes the clipboard image.
+          final item = DataWriterItem()..add(Formats.png(bytes));
+          unawaited(
+            clipboard.write([item]).catchError((Object e) {
+              log.warning('Clipboard write failed: $e');
+            }),
+          );
+        }
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('已复制截图（也可点工具栏“粘贴”随时贴入）'),
-              duration: const Duration(seconds: 6),
-              action: SnackBarAction(
-                label: '立即贴入',
-                onPressed: () {
-                  unawaited(_pickPhotos([_PhotoInfo(bytes, '.png')]));
-                },
-              ),
-            ),
+          ToastBubble.show(
+            context,
+            message: '已复制截图',
+            icon: Icons.copy_rounded,
+            duration: const Duration(milliseconds: 2400),
+            actionLabel: '立即贴入',
+            onAction: () {
+              unawaited(_pickPhotos([_PhotoInfo(bytes, '.png')]));
+            },
           );
         }
       } else if (action == RegionCaptureAction.save) {
@@ -2651,6 +2720,13 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
             isImage: true,
             context: context,
           );
+          if (mounted) {
+            ToastBubble.show(
+              context,
+              message: '已保存到相册',
+              icon: Icons.download_done_rounded,
+            );
+          }
         }
       } else if (action == RegionCaptureAction.share) {
         if (mounted) {
@@ -2663,18 +2739,24 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         }
       } else if (action == RegionCaptureAction.insert) {
         _lastCapturedPng = bytes;
+        _preferInAppCapture = true;
         await _pickPhotos([_PhotoInfo(bytes, '.png')]);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已将截图贴入当前页')),
+          ToastBubble.show(
+            context,
+            message: '已贴入当前页',
+            icon: Icons.check_circle_outline,
           );
         }
       }
     } catch (e, st) {
       log.warning('Region capture failed: $e', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('截图失败：$e')),
+        ToastBubble.show(
+          context,
+          message: '截图失败：$e',
+          icon: Icons.error_outline,
+          duration: const Duration(milliseconds: 2000),
         );
       }
     } finally {
