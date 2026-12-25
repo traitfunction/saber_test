@@ -139,7 +139,7 @@ class Stows {
   );
   final editorAutoInvert = PlainStow(
     'editorAutoInvert',
-    false,
+    true,
     volatile: !_isOnMainIsolate,
   );
   final preferGreyscale = PlainStow(
