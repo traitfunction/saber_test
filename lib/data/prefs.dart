@@ -191,6 +191,11 @@ class Stows {
     false,
     volatile: !_isOnMainIsolate,
   );
+  final pomodoroRecordsJson = PlainStow(
+    'pomodoroRecordsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final hideFingerDrawingToggle = PlainStow(
     'hideFingerDrawingToggle',
     false,
