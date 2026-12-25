@@ -236,6 +236,26 @@ class Stows {
     '',
     volatile: !_isOnMainIsolate,
   );
+  final customShapeTemplatesJson = PlainStow(
+    'customShapeTemplatesJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final importedPalettesJson = PlainStow(
+    'importedPalettesJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final importedBrushesJson = PlainStow(
+    'importedBrushesJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
+  final customStampsJson = PlainStow(
+    'customStampsJson',
+    '',
+    volatile: !_isOnMainIsolate,
+  );
   final lastLaserColor = PlainStow(
     'lastLaserColor',
     Colors.red.toARGB32(),

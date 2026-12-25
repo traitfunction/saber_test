@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:flex_color_picker/flex_color_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:perfect_freehand/perfect_freehand.dart';
+import 'package:saber/components/editor/custom_shape_template_dialog.dart';
+import 'package:saber/components/editor/saber_pack_dialog.dart';
 import 'package:saber/components/toolbar/reorder_items_dialog.dart';
+import 'package:saber/data/editor/saber_pack.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/data/tools/highlighter.dart';
 import 'package:saber/data/tools/laser_pointer.dart';
@@ -140,12 +143,23 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
   late List<int> _customColors = _loadCustomColors();
   String? _selectedPresetOverride;
 
+  List<_PaletteGroup> _allPalettes() {
+    final map = {for (final p in _palettes) p.name: p};
+    for (final imported in SaberPack.decodePalettes(
+      stows.importedPalettesJson.value,
+    )) {
+      map[imported.name] = _PaletteGroup(imported.name, imported.colors);
+    }
+    return map.values.toList();
+  }
+
   List<_PaletteGroup> _loadOrderedPalettes() {
+    final all = _allPalettes();
     final layout = parseOrderedLayout(
       stows.paletteOrderJson.value,
-      _palettes.map((p) => p.name).toList(),
+      all.map((p) => p.name).toList(),
     );
-    final byName = {for (final p in _palettes) p.name: p};
+    final byName = {for (final p in all) p.name: p};
     return [for (final name in layout.order) byName[name]!];
   }
 
@@ -159,11 +173,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
   }
 
   Future<void> _openPaletteOrderDialog() async {
+    final all = _allPalettes();
     final result = await showReorderItemsDialog(
       context: context,
       title: '调整预设色盘顺序',
-      hintText: '拖动左侧手柄即可调整显示顺序',
-      defaultOrder: _palettes.map((p) => p.name).toList(),
+      hintText: '拖动左侧手柄或点上下箭头即可调序',
+      defaultOrder: all.map((p) => p.name).toList(),
       items: [
         for (final g in _orderedPalettes)
           ReorderableItemSpec(
@@ -191,9 +206,12 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
       ],
     );
     if (result == null || !mounted) return;
-    final byName = {for (final p in _palettes) p.name: p};
+    final byName = {for (final p in all) p.name: p};
     setState(() {
-      _orderedPalettes = [for (final name in result.order) byName[name]!];
+      _orderedPalettes = [
+        for (final name in result.order)
+          if (byName.containsKey(name)) byName[name]!,
+      ];
       _savePaletteOrder();
     });
   }
@@ -677,6 +695,114 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
     }
   }
 
+  List<_StylePreset> _importedBrushPresets() {
+    final kindName = widget.kind.name;
+    final imported = SaberPack.decodeBrushes(stows.importedBrushesJson.value)
+        .where((b) => b.kind == kindName);
+    return [
+      for (final b in imported)
+        _StylePreset(
+          label: b.label,
+          icon: Icons.auto_awesome_outlined,
+          isSelected: () => _selectedPresetOverride == b.label,
+          apply: () {
+            final opts = StrokeOptions(
+              size: b.size,
+              thinning: b.thinning,
+              smoothing: b.smoothing,
+              streamline: b.streamline,
+              start: b.taperStart > 0
+                  ? StrokeEndOptions.start(
+                      taperEnabled: true,
+                      customTaper: b.taperStart,
+                    )
+                  : StrokeEndOptions.start(),
+              end: b.taperEnd > 0
+                  ? StrokeEndOptions.end(
+                      taperEnabled: true,
+                      customTaper: b.taperEnd,
+                    )
+                  : StrokeEndOptions.end(),
+            );
+            switch (widget.kind) {
+              case ToolBubbleKind.pen:
+                final pen = b.pressureEnabled
+                    ? Pen.fountainPen()
+                    : Pen.ballpointPen();
+                pen
+                  ..color = Color(
+                    b.defaultColor ?? Pen.currentPen.color.toARGB32(),
+                  ).withAlpha(0xFF)
+                  ..pressureEnabled = b.pressureEnabled
+                  ..options = opts;
+                Pen.currentPen = pen;
+                if (b.pressureEnabled) {
+                  stows.lastFountainPenOptions.value = opts;
+                  stows.lastFountainPenColor.value = pen.color.toARGB32();
+                } else {
+                  stows.lastBallpointPenOptions.value = opts;
+                  stows.lastBallpointPenColor.value = pen.color.toARGB32();
+                }
+                widget.onPenChanged(pen);
+              case ToolBubbleKind.pencil:
+                final pencil = Pencil.currentPencil;
+                pencil.options = opts;
+                if (b.defaultColor != null) {
+                  pencil.color = Color(b.defaultColor!).withAlpha(0xFF);
+                  stows.lastPencilColor.value = pencil.color.toARGB32();
+                }
+                stows.lastPencilOptions.value = opts;
+                widget.onPenChanged(pencil);
+              case ToolBubbleKind.highlighter:
+                final hl = Highlighter.currentHighlighter;
+                final alpha = b.alpha ?? stows.lastHighlighterAlpha.value;
+                stows.lastHighlighterAlpha.value = alpha;
+                hl.options = opts;
+                hl.color = Color(
+                  b.defaultColor ?? hl.color.toARGB32(),
+                ).withAlpha(alpha);
+                stows.lastHighlighterColor.value = hl.color.toARGB32();
+                stows.lastHighlighterOptions.value = opts;
+                widget.onPenChanged(hl);
+              case ToolBubbleKind.laser:
+                stows.lastLaserSize.value = b.size;
+                if (b.defaultColor != null) {
+                  final c = Color(b.defaultColor!).withAlpha(0xFF);
+                  LaserPointer.currentLaserPointer.color = c;
+                  stows.lastLaserColor.value = c.toARGB32();
+                }
+                LaserPointer.currentLaserPointer.options = opts;
+              case ToolBubbleKind.shape:
+                break;
+            }
+          },
+        ),
+    ];
+  }
+
+  Future<void> _openSaberPackDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => SaberPackDialog(
+        onChanged: () {
+          if (!mounted) return;
+          setState(() {
+            _orderedPalettes = _loadOrderedPalettes();
+            _customColors = _loadCustomColors();
+          });
+          widget.onUiUpdated();
+        },
+      ),
+    );
+  }
+
+  Future<void> _openCustomShapeLibrary() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const CustomShapeTemplateDialog(),
+    );
+  }
+
   Future<void> _openCustomColorPicker() async {
     var picked = _currentColor().withAlpha(0xFF);
     final save = await showDialog<bool>(
@@ -726,7 +852,10 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
-    final defaultPresets = _stylePresets();
+    final defaultPresets = [
+      ..._stylePresets(),
+      ..._importedBrushPresets(),
+    ];
     final presets = _applyStylePresetOrder(defaultPresets);
     final currentColor = _currentColor();
     final (minSize, maxSize, divisions) = switch (widget.kind) {
@@ -834,6 +963,20 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
             ],
           ),
         ],
+        if (widget.kind == ToolBubbleKind.shape) ...[
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: _openCustomShapeLibrary,
+              icon: const Icon(Icons.draw_outlined, size: 15),
+              label: const Text('我的自定义形状库（录入/管理）'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          ),
+        ],
         if (widget.kind == ToolBubbleKind.laser) ...[
           const SizedBox(height: 8),
           Text(
@@ -924,6 +1067,21 @@ class _ToolStyleBubbleState extends State<ToolStyleBubble> {
                   padding: const EdgeInsets.all(4),
                   child: Icon(
                     Icons.reorder_rounded,
+                    size: 16,
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: _openSaberPackDialog,
+              borderRadius: BorderRadius.circular(12),
+              child: Tooltip(
+                message: '导入/导出扩展包（色盘/笔刷/形状）',
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.extension_outlined,
                     size: 16,
                     color: colorScheme.primary,
                   ),

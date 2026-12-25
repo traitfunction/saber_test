@@ -12,6 +12,7 @@ import 'package:saber/components/canvas/_stroke.dart';
 import 'package:saber/data/editor/page.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/data/tools/pen.dart';
+import 'package:saber/data/tools/smart_shape_recognizer.dart';
 import 'package:saber/i18n/strings.g.dart';
 
 /// Preset geometric shapes drawable directly by dragging on the canvas.
@@ -53,6 +54,12 @@ class ShapePen extends Pen {
   static set currentShapePen(ShapePen pen) => _currentShapePen = pen;
 
   static PresetShape activePreset = PresetShape.rectangle;
+
+  /// Extra strokes produced when matching a multi-stroke custom `$P` template.
+  static final List<Stroke> pendingExtraStrokes = [];
+
+  /// Short human-readable label of the most recent smart recognition result.
+  static String? lastRecognizedLabel;
 
   static final log = Logger('ShapePen');
   static const shapePenIcon = FontAwesomeIcons.shapes;
@@ -138,10 +145,91 @@ class ShapePen extends Pen {
     _detectShapeDebouncer?.cancel();
     _detectShapeDebouncer = null;
     _detectShape();
+    pendingExtraStrokes.clear();
+    lastRecognizedLabel = null;
 
     final rawStroke = super.onDragEnd();
     if (rawStroke == null) return null;
     assert(rawStroke.options.isComplete == true);
+
+    // Hybrid A+B smart recognizer: personal `$P` custom templates first, then
+    // geometric feature recognition (line/rect/diamond/circle/oval/triangle/
+    // rightTriangle/quad), falling back to Saber's built-in $1 recognizer.
+    final customTemplates = SmartShapeRecognizer.decodeTemplates(
+      stows.customShapeTemplatesJson.value,
+    );
+    final smartPts = [
+      for (final p in rawStroke.rawPoints) Offset(p.x, p.y),
+    ];
+    final smartMatch = SmartShapeRecognizer.recognize(
+      [smartPts],
+      customTemplates: customTemplates,
+    );
+    if (smartMatch != null) {
+      final opts = _crispOptions();
+      switch (smartMatch.kind) {
+        case SmartShapeKind.customTemplate:
+          lastRecognizedLabel = smartMatch.templateName;
+          final built = <Stroke>[
+            for (final s in smartMatch.allStrokes)
+              Stroke(
+                color: color,
+                pressureEnabled: false,
+                options: opts.copyWith(),
+                pageIndex: rawStroke.pageIndex,
+                page: rawStroke.page,
+                toolId: toolId,
+              )..addPoints(s),
+          ];
+          if (built.length > 1) {
+            pendingExtraStrokes.addAll(built.skip(1));
+          }
+          return built.first;
+        case SmartShapeKind.rectangle:
+          lastRecognizedLabel = '矩形';
+          return RectangleStroke(
+            color: color,
+            pressureEnabled: false,
+            options: opts,
+            pageIndex: rawStroke.pageIndex,
+            page: rawStroke.page,
+            toolId: toolId,
+            rect: smartMatch.bounds!,
+          );
+        case SmartShapeKind.circle:
+          lastRecognizedLabel = '圆形';
+          return CircleStroke(
+            color: color,
+            pressureEnabled: false,
+            options: opts,
+            pageIndex: rawStroke.pageIndex,
+            page: rawStroke.page,
+            toolId: toolId,
+            center: smartMatch.circleCenter!,
+            radius: smartMatch.circleRadius!,
+          );
+        case SmartShapeKind.line:
+          lastRecognizedLabel = '直线';
+        case SmartShapeKind.diamond:
+          lastRecognizedLabel = '菱形';
+        case SmartShapeKind.oval:
+          lastRecognizedLabel = '椭圆';
+        case SmartShapeKind.triangle:
+          lastRecognizedLabel = '三角形';
+        case SmartShapeKind.rightTriangle:
+          lastRecognizedLabel = '直角三角';
+        case SmartShapeKind.quad:
+          lastRecognizedLabel = '四边形';
+      }
+      return Stroke(
+        color: color,
+        pressureEnabled: false,
+        options: opts,
+        pageIndex: rawStroke.pageIndex,
+        page: rawStroke.page,
+        toolId: toolId,
+      )..addPoints(smartMatch.points);
+    }
 
     final detectedShape = ShapePen.detectedShape;
     ShapePen.detectedShape = null;

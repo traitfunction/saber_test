@@ -31,6 +31,7 @@ import 'package:saber/components/editor/outline_sheet.dart';
 import 'package:saber/components/editor/pdf_link_notification.dart';
 import 'package:saber/components/editor/read_only_banner.dart';
 import 'package:saber/components/editor/region_capture_overlay.dart';
+import 'package:saber/components/editor/saber_pack_dialog.dart';
 import 'package:saber/components/editor/shape_preview_overlay.dart';
 import 'package:saber/components/editor/toast_bubble.dart';
 import 'package:saber/components/theming/adaptive_alert_dialog.dart';
@@ -1067,8 +1068,27 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
         }
 
         createPage(newStroke.pageIndex);
-        page.insertStroke(newStroke);
-        history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
+        final allNew = <Stroke>[
+          newStroke,
+          if (currentTool is ShapePen) ...ShapePen.pendingExtraStrokes,
+        ];
+        if (currentTool is ShapePen) {
+          ShapePen.pendingExtraStrokes.clear();
+          final label = ShapePen.lastRecognizedLabel;
+          ShapePen.lastRecognizedLabel = null;
+          if (label != null && mounted) {
+            ToastBubble.show(
+              context,
+              message: '已识别：$label',
+              icon: Icons.auto_awesome,
+              duration: const Duration(milliseconds: 1100),
+            );
+          }
+        }
+        for (final s in allNew) {
+          page.insertStroke(s);
+        }
+        history.recordChange(HistoricAdd(strokes: allNew, images: []));
       } else if (currentTool is Eraser) {
         _lastEraserEventAt = null;
         _smoothedEraserSpeed = 0;
@@ -2934,6 +2954,16 @@ class EditorState extends State<Editor> with WidgetsBindingObserver {
       onChangeScrollAxis: _changeScrollAxis,
       onOpenOutline: _openOutlineSheet,
       onCustomizeAppBar: _openCustomizeAppBarDialog,
+      onOpenSaberPack: () {
+        showDialog<void>(
+          context: context,
+          builder: (_) => SaberPackDialog(
+            onChanged: () {
+              if (mounted) setState(() {});
+            },
+          ),
+        );
+      },
     );
   }
 

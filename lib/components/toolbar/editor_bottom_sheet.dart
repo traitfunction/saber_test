@@ -35,6 +35,7 @@ class EditorBottomSheet extends StatefulWidget {
     required this.onChangeScrollAxis,
     required this.onOpenOutline,
     this.onCustomizeAppBar,
+    this.onOpenSaberPack,
   });
 
   final bool invert;
@@ -57,6 +58,7 @@ class EditorBottomSheet extends StatefulWidget {
   final void Function(Axis axis) onChangeScrollAxis;
   final VoidCallback onOpenOutline;
   final VoidCallback? onCustomizeAppBar;
+  final VoidCallback? onOpenSaberPack;
 
   @override
   State<EditorBottomSheet> createState() => _EditorBottomSheetState();
@@ -463,6 +465,15 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                     onPressed: () {
                       Navigator.pop(context);
                       widget.onCustomizeAppBar?.call();
+                    },
+                  ),
+                if (widget.onOpenSaberPack != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.extension_outlined),
+                    label: const Text('扩展包（色盘/笔刷/形状）'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onOpenSaberPack?.call();
                     },
                   ),
               ],

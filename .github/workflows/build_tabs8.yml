@@ -44,10 +44,12 @@ jobs:
             lib/data/editor/note_outline.dart \
             lib/data/editor/pdf_internal_link_parser.dart \
             lib/data/editor/html_import_helper.dart \
+            lib/data/editor/saber_pack.dart \
             lib/data/editor/editor_history.dart \
             lib/data/tools/eraser.dart \
             lib/data/tools/laser_pointer.dart \
             lib/data/tools/shape_pen.dart \
+            lib/data/tools/smart_shape_recognizer.dart \
             lib/data/tools/pen_slot.dart \
             lib/components/canvas/_stroke.dart \
             lib/components/canvas/canvas_image.dart \
@@ -58,6 +60,8 @@ jobs:
             lib/components/editor/outline_sheet.dart \
             lib/components/editor/pdf_link_notification.dart \
             lib/components/editor/region_capture_overlay.dart \
+            lib/components/editor/custom_shape_template_dialog.dart \
+            lib/components/editor/saber_pack_dialog.dart \
             lib/components/editor/shape_preview_overlay.dart \
             lib/components/editor/toast_bubble.dart \
             lib/data/prefs.dart \
@@ -85,6 +89,8 @@ jobs:
             test/dynamic_eraser_test.dart \
             test/editor_current_page_test.dart \
             test/tools_laser_pointer_test.dart \
+            test/smart_shape_recognizer_test.dart \
+            test/saber_pack_test.dart \
             test/stylus_test.dart
 
       - name: Build arm64 APK
