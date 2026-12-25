@@ -98,7 +98,7 @@ class Editor extends StatefulWidget {
   State<Editor> createState() => EditorState();
 }
 
-class EditorState extends State<Editor> {
+class EditorState extends State<Editor> with WidgetsBindingObserver {
   final log = Logger('EditorState');
 
   late var coreInfo = EditorCoreInfo.placeholder;
@@ -226,12 +226,24 @@ class EditorState extends State<Editor> {
 
   @override
   void initState() {
+    WidgetsBinding.instance.addObserver(this);
     DynamicMaterialApp.addFullscreenListener(_setState);
 
     _initAsync();
     _assignKeybindings();
 
     super.initState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Noteshelf-style safety: flush pending changes immediately when switching
+    // apps, locking the screen, or backgrounding the tablet.
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(saveToFile());
+    }
   }
 
   void _initAsync() async {
@@ -501,6 +513,16 @@ class EditorState extends State<Editor> {
           image.newImage = true;
         }
 
+      case (final HistoricStrokeReplace historic):
+        final page = coreInfo.pages[historic.pageIndex];
+        for (final stroke in historic.added) {
+          page.strokes.remove(stroke);
+        }
+        for (final stroke in historic.removed) {
+          page.insertStroke(stroke);
+        }
+        page.redrawStrokes();
+
       case (final HistoricPageDelete historic):
         // make sure we already have a (blank/otherwise) page at this index
         createPage(historic.pageIndex - 1);
@@ -719,11 +741,23 @@ class EditorState extends State<Editor> {
         currentPressure,
       );
     } else if (currentTool is Eraser) {
-      for (final stroke in (currentTool as Eraser).checkForOverlappingStrokes(
-        position,
-        page.strokes,
-      )) {
-        page.strokes.remove(stroke);
+      final eraser = currentTool as Eraser;
+      if (stows.eraserPartialMode.value) {
+        final res = eraser.splitStrokesPartially(position, page.strokes);
+        if (res.removed.isNotEmpty) {
+          for (final s in res.removed) {
+            page.strokes.remove(s);
+          }
+          page.strokes.addAll(res.added);
+          page.redrawStrokes();
+        }
+      } else {
+        for (final stroke in eraser.checkForOverlappingStrokes(
+          position,
+          page.strokes,
+        )) {
+          page.strokes.remove(stroke);
+        }
       }
       removeExcessPages();
     } else if (currentTool is Select) {
@@ -763,11 +797,22 @@ class EditorState extends State<Editor> {
       (currentTool as Pen).onDragUpdate(position, currentPressure);
       page.redrawStrokes();
     } else if (currentTool is Eraser) {
-      for (final stroke in (currentTool as Eraser).checkForOverlappingStrokes(
-        position,
-        page.strokes,
-      )) {
-        page.strokes.remove(stroke);
+      final eraser = currentTool as Eraser;
+      if (stows.eraserPartialMode.value) {
+        final res = eraser.splitStrokesPartially(position, page.strokes);
+        if (res.removed.isNotEmpty) {
+          for (final s in res.removed) {
+            page.strokes.remove(s);
+          }
+          page.strokes.addAll(res.added);
+        }
+      } else {
+        for (final stroke in eraser.checkForOverlappingStrokes(
+          position,
+          page.strokes,
+        )) {
+          page.strokes.remove(stroke);
+        }
       }
       page.redrawStrokes();
       removeExcessPages();
@@ -925,7 +970,10 @@ class EditorState extends State<Editor> {
         page.insertStroke(newStroke);
         history.recordChange(HistoricAdd(strokes: [newStroke], images: []));
       } else if (currentTool is Eraser) {
-        final erased = (currentTool as Eraser).onDragEnd();
+        final eraser = currentTool as Eraser;
+        final partial = eraser.onPartialDragEnd();
+        final erased = eraser.onDragEnd();
+        final erasePageIndex = dragPageIndex!;
         if (_pendingTempEraserExit) {
           // Button was released mid-stroke; now that undo history is ready,
           // restore the user's previous writing tool cleanly.
@@ -937,8 +985,19 @@ class EditorState extends State<Editor> {
           currentTool = _lastNonEraserTool;
         }
         dragPageIndex = null;
-        if (erased.isEmpty) return;
-        history.recordChange(HistoricDelete(strokes: erased, images: []));
+        if (partial.removed.isNotEmpty || partial.added.isNotEmpty) {
+          history.recordChange(
+            HistoricStrokeReplace(
+              pageIndex: erasePageIndex,
+              removed: partial.removed,
+              added: partial.added,
+            ),
+          );
+        } else if (erased.isNotEmpty) {
+          history.recordChange(HistoricDelete(strokes: erased, images: []));
+        } else {
+          return;
+        }
       } else if (currentTool is Select) {
         if (moveOffset == .zero) return;
         final select = currentTool as Select;
@@ -1641,6 +1700,7 @@ class EditorState extends State<Editor> {
       pageBuilder: pageBuilder,
       isTextEditing: () => currentTool == Tool.textEditing,
       scrollAxis: stows.editorScrollAxis.value,
+      onAppendPage: _appendNewPageAndScroll,
       placeholderPageBuilder: (BuildContext context, int pageIndex) {
         return Canvas(
           path: coreInfo.filePath,
@@ -1926,6 +1986,22 @@ class EditorState extends State<Editor> {
                 ),
                 actions: [
                   IconButton(
+                    icon: Icon(
+                      stows.editorScrollAxis.value == Axis.vertical
+                          ? Icons.swap_vert
+                          : Icons.swap_horiz,
+                    ),
+                    tooltip: stows.editorScrollAxis.value == Axis.vertical
+                        ? '切换为横向左右翻页'
+                        : '切换为纵向连续滚动',
+                    onPressed: () {
+                      final next = stows.editorScrollAxis.value == Axis.vertical
+                          ? Axis.horizontal
+                          : Axis.vertical;
+                      _changeScrollAxis(next);
+                    },
+                  ),
+                  IconButton(
                     icon: const AdaptiveIcon(
                       icon: Icons.insert_page_break,
                       cupertinoIcon: CupertinoIcons.add,
@@ -2151,6 +2227,25 @@ class EditorState extends State<Editor> {
       onChangeScrollAxis: _changeScrollAxis,
       onOpenOutline: _openOutlineSheet,
     );
+  }
+
+  void _appendNewPageAndScroll() {
+    if (coreInfo.readOnly) return;
+    final lastIndex = coreInfo.pages.length - 1;
+    insertPageAfter(lastIndex);
+    final targetIndex = lastIndex + 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final size = MediaQuery.sizeOf(context);
+      CanvasGestureDetector.scrollToPage(
+        pageIndex: targetIndex,
+        pages: coreInfo.pages,
+        screenWidth: size.width,
+        screenHeight: size.height,
+        axis: stows.editorScrollAxis.value,
+        transformationController: _transformationController,
+      );
+    });
   }
 
   void _changeScrollAxis(Axis axis) {
@@ -2494,6 +2589,7 @@ class EditorState extends State<Editor> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_cleanUpAsync());
 
     DynamicMaterialApp.removeFullscreenListener(_setState);

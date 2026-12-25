@@ -169,6 +169,21 @@ class const HistoricDelete({
   HistoricAdd reverse() => .new(strokes: strokes, images: images);
 }
 
+/// Replaces [removed] strokes with [added] sub-strokes on [pageIndex]
+/// (used by partial/segment erasing so one drag is one atomic undo step).
+class const HistoricStrokeReplace({
+  required final int pageIndex,
+  required final List<Stroke> removed,
+  required final List<Stroke> added,
+}) extends Historic {
+  @override
+  HistoricStrokeReplace reverse() => .new(
+    pageIndex: pageIndex,
+    removed: added,
+    added: removed,
+  );
+}
+
 /// A stroke or image was moved.
 ///
 /// If [pageIndex] does not equal [prevPageIndex],

@@ -20,6 +20,17 @@ class Stroke {
   @protected
   final List<PointVector> points = [];
 
+  /// Read-only view of stroke points for partial erasing and geometry queries.
+  List<PointVector> get rawPoints => List.unmodifiable(points);
+
+  /// Replaces this stroke's points and invalidates cached geometry.
+  void setRawPoints(Iterable<PointVector> newPoints) {
+    points
+      ..clear()
+      ..addAll(newPoints);
+    markPolygonNeedsUpdating();
+  }
+
   bool get isEmpty => points.isEmpty;
   int get length => points.length;
 

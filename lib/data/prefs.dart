@@ -139,7 +139,7 @@ class Stows {
   );
   final editorAutoInvert = PlainStow(
     'editorAutoInvert',
-    true,
+    false,
     volatile: !_isOnMainIsolate,
   );
   final preferGreyscale = PlainStow(
@@ -154,7 +154,7 @@ class Stows {
   );
   final autosaveDelay = PlainStow(
     'autosaveDelay',
-    10000,
+    1200,
     volatile: !_isOnMainIsolate,
   );
   final shapeRecognitionDelay = PlainStow(
@@ -189,6 +189,16 @@ class Stows {
   final disableEraserAfterUse = PlainStow(
     'disableEraserAfterUse',
     false,
+    volatile: !_isOnMainIsolate,
+  );
+  final eraserPartialMode = PlainStow(
+    'eraserPartialMode',
+    true,
+    volatile: !_isOnMainIsolate,
+  );
+  final eraserSize = PlainStow<double>(
+    'eraserSize',
+    18.0,
     volatile: !_isOnMainIsolate,
   );
   final spenButtonMode = PlainStow(

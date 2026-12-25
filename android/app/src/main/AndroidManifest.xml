@@ -85,7 +85,7 @@
                 <data android:mimeType="application/zip" />
             </intent-filter>
 
-            <!-- Support opening pdf files -->
+            <!-- Support opening pdf files (including QQ/WeChat content URIs without .pdf suffix) -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -95,13 +95,20 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
 
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:host="*" />
-                <data android:pathPattern=".*\\.pdf"/>
-
-                <data android:mimeType="application/pdf" />
+                <data android:pathPattern=".*\.pdf" />
             </intent-filter>
         </activity>
 

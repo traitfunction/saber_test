@@ -38,6 +38,7 @@ class CanvasGestureDetector extends StatefulWidget {
     required this.placeholderPageBuilder,
     required this.isTextEditing,
     this.scrollAxis = Axis.vertical,
+    this.onAppendPage,
     TransformationController? transformationController,
   }) : _transformationController =
            transformationController ?? TransformationController();
@@ -69,6 +70,7 @@ class CanvasGestureDetector extends StatefulWidget {
 
   final bool Function() isTextEditing;
   final Axis scrollAxis;
+  final VoidCallback? onAppendPage;
 
   late final TransformationController _transformationController;
 
@@ -636,6 +638,7 @@ class CanvasGestureDetectorState extends State<CanvasGestureDetector> {
                       containerWidth: containerBounds.maxWidth,
                       containerHeight: containerBounds.maxHeight,
                       scrollAxis: widget.scrollAxis,
+                      onAppendPage: widget.onAppendPage,
                     );
                   },
                 );
@@ -712,6 +715,7 @@ class _PagesBuilder extends StatelessWidget {
     required this.containerWidth,
     required this.containerHeight,
     required this.scrollAxis,
+    this.onAppendPage,
   });
 
   final List<EditorPage> pages;
@@ -722,6 +726,7 @@ class _PagesBuilder extends StatelessWidget {
   final double containerWidth;
   final double containerHeight;
   final Axis scrollAxis;
+  final VoidCallback? onAppendPage;
 
   @override
   Widget build(BuildContext context) {
@@ -765,6 +770,40 @@ class _PagesBuilder extends StatelessWidget {
       children.add(const SizedBox.square(dimension: Editor.gapBetweenPages));
 
       cursor = endOfPage + Editor.gapBetweenPages;
+    }
+
+    if (onAppendPage != null) {
+      final colorScheme = ColorScheme.of(context);
+      children.add(
+        Padding(
+          padding: const .symmetric(vertical: 8, horizontal: 16),
+          child: SizedBox(
+            width: scrollAxis == Axis.vertical
+                ? min(containerWidth - 32, 420)
+                : 120,
+            height: scrollAxis == Axis.vertical
+                ? 56
+                : min(containerHeight - 64, 240),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                side: BorderSide(
+                  color: colorScheme.primary.withValues(alpha: 0.45),
+                  width: 1.5,
+                ),
+              ),
+              onPressed: onAppendPage,
+              icon: const Icon(Icons.add_circle_outline),
+              label: Text(
+                scrollAxis == Axis.vertical ? '新建一页' : '新建',
+                textAlign: .center,
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
     children.add(const SizedBox.square(dimension: Editor.gapBetweenPages));

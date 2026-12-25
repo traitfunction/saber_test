@@ -358,6 +358,45 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
                 stows.editorSoftSnap.value = value;
               }),
             ),
+            SwitchListTile.adaptive(
+              contentPadding: .zero,
+              value: stows.editorAutoInvert.value,
+              title: const Text('深色模式反色 PDF / 笔记'),
+              subtitle: const Text('关闭后 PDF 保持原本白底原色，不变成黑底'),
+              onChanged: (value) => setState(() {
+                stows.editorAutoInvert.value = value;
+                widget.redrawImage();
+              }),
+            ),
+            const SizedBox(height: 4),
+            const Text('橡皮擦模式'),
+            const SizedBox(height: 6),
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: true, label: Text('局部擦除')),
+                ButtonSegment(value: false, label: Text('整笔擦除')),
+              ],
+              selected: {stows.eraserPartialMode.value},
+              onSelectionChanged: (selection) => setState(() {
+                stows.eraserPartialMode.value = selection.first;
+              }),
+            ),
+            Row(
+              children: [
+                Text('橡皮大小 ${stows.eraserSize.value.round()}'),
+                Expanded(
+                  child: Slider(
+                    value: stows.eraserSize.value.clamp(5.0, 45.0),
+                    min: 5,
+                    max: 45,
+                    divisions: 16,
+                    onChanged: (value) => setState(() {
+                      stows.eraserSize.value = value;
+                    }),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 4),
             const Text('S Pen 侧键行为'),
             const SizedBox(height: 6),

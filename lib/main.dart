@@ -270,7 +270,28 @@ class const App({super.key}) extends StatefulWidget {
     if (file.type != SharedMediaType.FILE || filePath == null) return;
     log.info('Opening file: (${file.type}) $filePath');
 
-    var extension = p.extension(filePath);
+    var extension = p.extension(filePath).toLowerCase();
+    if (extension.isEmpty) {
+      // QQ/WeChat content URIs often lack a file extension; sniff PDF header.
+      try {
+        final f = File(filePath);
+        if (await f.exists()) {
+          final header = await f.openRead(0, 5).fold<List<int>>(
+            <int>[],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          if (header.length >= 4 &&
+              header[0] == 0x25 && // %
+              header[1] == 0x50 && // P
+              header[2] == 0x44 && // D
+              header[3] == 0x46) { // F
+            extension = '.pdf';
+          }
+        }
+      } catch (e) {
+        log.fine('openFile: failed to sniff header: $e');
+      }
+    }
     if (extension.isEmpty) {
       extension = '.sbn2';
     }
@@ -290,7 +311,7 @@ class const App({super.key}) extends StatefulWidget {
     } else if (extension == '.pdf' && Editor.canRasterPdf) {
       final fileNameWithoutExtension = p.basenameWithoutExtension(filePath);
       final sbnFilePath = await FileManager.suffixFilePathToMakeItUnique(
-        '/$fileNameWithoutExtension',
+        '/${fileNameWithoutExtension.isEmpty ? 'Imported_PDF' : fileNameWithoutExtension}',
       );
       _router.push(RoutePaths.editImportPdf(sbnFilePath, filePath));
     } else {

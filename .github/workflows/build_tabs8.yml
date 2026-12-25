@@ -39,7 +39,11 @@ jobs:
       - name: Analyze modified files
         run: |
           flutter analyze --no-fatal-infos \
+            lib/main.dart \
             lib/data/editor/note_outline.dart \
+            lib/data/editor/editor_history.dart \
+            lib/data/tools/eraser.dart \
+            lib/components/canvas/_stroke.dart \
             lib/components/canvas/page_layout_calculator.dart \
             lib/components/editor/outline_sheet.dart \
             lib/data/prefs.dart \
@@ -54,6 +58,7 @@ jobs:
           flutter test \
             test/note_outline_test.dart \
             test/page_layout_calculator_test.dart \
+            test/partial_eraser_test.dart \
             test/editor_current_page_test.dart \
             test/stylus_test.dart
 
